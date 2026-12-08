@@ -21,6 +21,8 @@ export type PosterizeLevel = 0 | 2 | 3 | 5 | 7;
 
 export type SampleRadius = 1 | 3 | 5;
 
+export type LimitedPaletteId = 'none' | 'zorn' | 'primary' | 'urban' | 'sepia';
+
 export type ToolTab = 'crop' | 'grid' | 'value' | 'lightbox';
 
 export interface PaperSettings {
@@ -52,6 +54,7 @@ export interface AnalysisSettings {
   blurRadius: number; // 0..24
   eyedropperActive: boolean;
   sampleSize: SampleRadius;
+  limitedPalette: LimitedPaletteId;
 }
 
 export interface CropTransform {
@@ -90,6 +93,13 @@ export interface SampleReference {
   category: string;
   src: string;
   aspectHint: string;
+}
+
+export interface LimitedPaletteDefinition {
+  id: LimitedPaletteId;
+  name: string;
+  subtitle: string;
+  pigments: { name: string; hex: string; rgb: [number, number, number] }[];
 }
 
 export interface PersistedPreferences {

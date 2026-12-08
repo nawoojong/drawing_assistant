@@ -33,6 +33,7 @@ export const DEFAULT_PREFERENCES: PersistedPreferences = {
     thresholdBias: 0,
     blurRadius: 0,
     sampleSize: 3,
+    limitedPalette: 'none',
   },
   flip: {
     horizontal: false,

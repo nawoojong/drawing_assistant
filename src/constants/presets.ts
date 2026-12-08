@@ -1,4 +1,4 @@
-import { PaperPreset, SampleReference } from '../types';
+import { LimitedPaletteDefinition, PaperPreset, SampleReference } from '../types';
 import sampleUrbanSketch from '../assets/images/sample_urban_sketch_1796733465747.jpg';
 import sampleStillLife from '../assets/images/sample_still_life_1796733467412.jpg';
 import sampleMountainLake from '../assets/images/sample_mountain_lake_1796733465895.jpg';
@@ -42,6 +42,61 @@ export const SAMPLE_REFERENCES: SampleReference[] = [
     category: '풍경 원근',
     src: sampleMountainLake,
     aspectHint: '16:9',
+  },
+];
+
+export const LIMITED_PALETTES: LimitedPaletteDefinition[] = [
+  {
+    id: 'none',
+    name: '원본 색상',
+    subtitle: '제한 없음',
+    pigments: [],
+  },
+  {
+    id: 'zorn',
+    name: '존 팔레트 (Zorn)',
+    subtitle: '인물·고전 4색',
+    pigments: [
+      { name: '티타늄 화이트', hex: '#F3F1EC', rgb: [243, 241, 236] },
+      { name: '옐로우 오커', hex: '#C98E32', rgb: [201, 142, 50] },
+      { name: '버밀리언 레드', hex: '#C63D2F', rgb: [198, 61, 47] },
+      { name: '아이보리 블랙', hex: '#1E1F22', rgb: [30, 31, 34] },
+    ],
+  },
+  {
+    id: 'primary',
+    name: '3원색 + 화이트·엄버',
+    subtitle: '기본 조색 5색',
+    pigments: [
+      { name: '티타늄 화이트', hex: '#F4F3EE', rgb: [244, 243, 238] },
+      { name: '카드뮴 옐로우', hex: '#E6B822', rgb: [230, 184, 34] },
+      { name: '카드뮴 레드', hex: '#C83228', rgb: [200, 50, 40] },
+      { name: '울트라마린 블루', hex: '#26438C', rgb: [38, 67, 140] },
+      { name: '번트 엄버', hex: '#4B2E1E', rgb: [75, 46, 30] },
+    ],
+  },
+  {
+    id: 'urban',
+    name: '어반 스케치 수채',
+    subtitle: '풍경 야외 5색',
+    pigments: [
+      { name: '화이트 페이퍼', hex: '#F5F3EC', rgb: [245, 243, 236] },
+      { name: '로우 시에나', hex: '#C9923B', rgb: [201, 146, 59] },
+      { name: '번트 시에나', hex: '#9C492B', rgb: [156, 73, 43] },
+      { name: '프렌치 울트라마린', hex: '#2B4C7E', rgb: [43, 76, 126] },
+      { name: '페인즈 그레이', hex: '#2D3640', rgb: [45, 54, 64] },
+    ],
+  },
+  {
+    id: 'sepia',
+    name: '세피아 모노크롬',
+    subtitle: '단색 명암 톤',
+    pigments: [
+      { name: '크림 페이퍼', hex: '#F2E9D8', rgb: [242, 233, 216] },
+      { name: '웜 오커', hex: '#B88B58', rgb: [184, 139, 88] },
+      { name: '번트 엄버', hex: '#5C3B24', rgb: [92, 59, 36] },
+      { name: '딥 월넛', hex: '#231710', rgb: [35, 23, 16] },
+    ],
   },
 ];
 

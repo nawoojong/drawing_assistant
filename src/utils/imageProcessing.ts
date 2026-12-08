@@ -1,4 +1,5 @@
-import { AnalysisSettings, PickedColor, PosterizeLevel } from '../types';
+import { LIMITED_PALETTES } from '../constants/presets';
+import { AnalysisSettings, LimitedPaletteId, PickedColor, PosterizeLevel } from '../types';
 
 export interface DownsampledImage {
   canvas: HTMLCanvasElement;
@@ -67,7 +68,6 @@ function applyBoxBlur(data: Uint8ClampedArray, width: number, height: number, ra
   const temp = new Uint8ClampedArray(data.length);
   const windowSize = r * 2 + 1;
 
-  // Horizontal pass
   for (let y = 0; y < height; y++) {
     const rowOffset = y * width * 4;
     let rSum = 0;
@@ -99,7 +99,6 @@ function applyBoxBlur(data: Uint8ClampedArray, width: number, height: number, ra
     }
   }
 
-  // Vertical pass
   for (let x = 0; x < width; x++) {
     let rSum = 0;
     let gSum = 0;
@@ -130,11 +129,48 @@ function applyBoxBlur(data: Uint8ClampedArray, width: number, height: number, ra
   }
 }
 
+/**
+ * Build realistic pigment mixture anchors for a limited painting palette so gradients stay smooth
+ * while out-of-gamut hues compress into authentic mixable colors.
+ */
+function buildPaletteMixAnchors(paletteId: LimitedPaletteId): [number, number, number][] {
+  const def = LIMITED_PALETTES.find((p) => p.id === paletteId);
+  if (!def || def.pigments.length === 0) return [];
+  const base = def.pigments.map((p) => p.rgb);
+  const anchors: [number, number, number][] = [...base];
+
+  for (let i = 0; i < base.length; i++) {
+    for (let j = i + 1; j < base.length; j++) {
+      const a = base[i];
+      const b = base[j];
+      anchors.push([
+        Math.round((a[0] + b[0]) * 0.5),
+        Math.round((a[1] + b[1]) * 0.5),
+        Math.round((a[2] + b[2]) * 0.5),
+      ]);
+      anchors.push([
+        Math.round(a[0] * 0.72 + b[0] * 0.28),
+        Math.round(a[1] * 0.72 + b[1] * 0.28),
+        Math.round(a[2] * 0.72 + b[2] * 0.28),
+      ]);
+      anchors.push([
+        Math.round(a[0] * 0.28 + b[0] * 0.72),
+        Math.round(a[1] * 0.28 + b[1] * 0.72),
+        Math.round(a[2] * 0.28 + b[2] * 0.72),
+      ]);
+    }
+  }
+  return anchors;
+}
+
 export function computeFilteredCanvas(
   sourceCanvas: HTMLCanvasElement,
-  analysis: Pick<AnalysisSettings, 'grayscale' | 'posterizeLevels' | 'thresholdBias' | 'blurRadius'>,
+  analysis: Pick<
+    AnalysisSettings,
+    'grayscale' | 'posterizeLevels' | 'thresholdBias' | 'blurRadius' | 'limitedPalette'
+  >,
 ): HTMLCanvasElement {
-  const { grayscale, posterizeLevels, thresholdBias, blurRadius } = analysis;
+  const { grayscale, posterizeLevels, thresholdBias, blurRadius, limitedPalette } = analysis;
   const w = sourceCanvas.width;
   const h = sourceCanvas.height;
 
@@ -146,16 +182,14 @@ export function computeFilteredCanvas(
 
   outCtx.drawImage(sourceCanvas, 0, 0);
 
-  if (!grayscale && posterizeLevels === 0 && blurRadius <= 0) {
+  if (!grayscale && posterizeLevels === 0 && blurRadius <= 0 && limitedPalette === 'none') {
     return outCanvas;
   }
 
   const imgData = outCtx.getImageData(0, 0, w, h);
   const data = imgData.data;
 
-  // Apply Squint Blur first so posterize/notan groups clean shapes!
   if (blurRadius > 0) {
-    // Scale blur relative to image resolution (normalized to ~1000px reference)
     const scaleFactor = Math.max(w, h) / 1000;
     const scaledR = Math.max(1, Math.round(blurRadius * scaleFactor));
     applyBoxBlur(data, w, h, scaledR);
@@ -164,7 +198,54 @@ export function computeFilteredCanvas(
     }
   }
 
-  const biasOffset = thresholdBias * 1.6; // -64 .. +64 luminance shift
+  // Limited Palette Simulation (applied before grayscale/posterize if combined)
+  if (limitedPalette !== 'none' && !grayscale) {
+    const anchors = buildPaletteMixAnchors(limitedPalette);
+    if (anchors.length > 0) {
+      const aLen = anchors.length;
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+
+        let bestIdx = 0;
+        let secondIdx = 0;
+        let bestDist = 1e12;
+        let secondDist = 1e12;
+
+        for (let k = 0; k < aLen; k++) {
+          const ar = anchors[k][0];
+          const ag = anchors[k][1];
+          const ab = anchors[k][2];
+          const dr = r - ar;
+          const dg = g - ag;
+          const db = b - ab;
+          const dist = 0.3 * dr * dr + 0.59 * dg * dg + 0.11 * db * db;
+          if (dist < bestDist) {
+            secondDist = bestDist;
+            secondIdx = bestIdx;
+            bestDist = dist;
+            bestIdx = k;
+          } else if (dist < secondDist) {
+            secondDist = dist;
+            secondIdx = k;
+          }
+        }
+
+        const w1 = 1 / (bestDist + 18);
+        const w2 = 1 / (secondDist + 18);
+        const wSum = w1 + w2;
+        const c1 = anchors[bestIdx];
+        const c2 = anchors[secondIdx];
+
+        data[i] = Math.round((c1[0] * w1 + c2[0] * w2) / wSum);
+        data[i + 1] = Math.round((c1[1] * w1 + c2[1] * w2) / wSum);
+        data[i + 2] = Math.round((c1[2] * w1 + c2[2] * w2) / wSum);
+      }
+    }
+  }
+
+  const biasOffset = thresholdBias * 1.6;
   const levels: PosterizeLevel = posterizeLevels;
 
   if (grayscale || levels > 0) {
@@ -174,15 +255,12 @@ export function computeFilteredCanvas(
       const g = data[i + 1];
       const b = data[i + 2];
 
-      // Rec. 601 Luminance Y = 0.299R + 0.587G + 0.114B
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
 
       if (stepCount > 0) {
-        // Notan / Value step quantization with threshold bias
         const shifted = Math.max(0, Math.min(255, lum + biasOffset));
         let quantized: number;
         if (stepCount === 2) {
-          // Pure Notan (black & white)
           quantized = shifted >= 128 ? 248 : 16;
         } else {
           const bin = Math.min(stepCount - 1, Math.floor((shifted / 256) * stepCount));
@@ -194,7 +272,6 @@ export function computeFilteredCanvas(
           data[i + 1] = quantized;
           data[i + 2] = quantized;
         } else {
-          // Preserve hue/saturation proportion while snapping value to step
           const factor = lum > 1 ? quantized / lum : 0;
           data[i] = Math.min(255, Math.max(0, Math.round(r * factor)));
           data[i + 1] = Math.min(255, Math.max(0, Math.round(g * factor)));
@@ -300,7 +377,6 @@ export function samplePixelColor(
   const compRgb = hsvToRgb(compHue, Math.max(s, 20), Math.max(v, 35));
   const compHex = rgbToHex(compRgb[0], compRgb[1], compRgb[2]);
 
-  // Munsell-like 1..10 perceptual value step from luminance
   const lum = 0.299 * r + 0.587 * g + 0.114 * b;
   const valueStep = Math.max(1, Math.min(10, Math.round((lum / 255) * 9) + 1));
 

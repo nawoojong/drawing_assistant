@@ -27,6 +27,9 @@ interface CanvasStageProps {
   sampleSize: SampleRadius;
   lightboxMode: boolean;
   lightboxWhiteBackdrop: boolean;
+  arCameraActive: boolean;
+  arOpacity: number;
+  arStream: MediaStream | null;
   isDarkTheme: boolean;
   onCropChange: (next: CropTransform) => void;
   onViewChange: (next: ViewTransform) => void;
@@ -60,6 +63,9 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   sampleSize,
   lightboxMode,
   lightboxWhiteBackdrop,
+  arCameraActive,
+  arOpacity,
+  arStream,
   isDarkTheme,
   onCropChange,
   onViewChange,
@@ -67,8 +73,20 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 800, h: 600 });
   const [loupe, setLoupe] = useState<LoupeState | null>(null);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (arCameraActive && arStream) {
+      video.srcObject = arStream;
+      video.play().catch(() => {});
+    } else {
+      video.srcObject = null;
+    }
+  }, [arCameraActive, arStream]);
 
   const pointersRef = useRef<Map<number, PointerPos>>(new Map());
   const lastPinchDistRef = useRef<number | null>(null);
@@ -250,14 +268,16 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       ctx.restore();
     }
 
-    // Frame drop shadow & paper base
-    ctx.save();
-    ctx.shadowColor = isDarkTheme ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.14)';
-    ctx.shadowBlur = 24 / activeZoom;
-    ctx.shadowOffsetY = 6 / activeZoom;
-    ctx.fillStyle = lightboxMode && lightboxWhiteBackdrop ? '#FFFFFF' : isDarkTheme ? '#18181B' : '#E4E4E7';
-    ctx.fillRect(frameX, frameY, frameW, frameH);
-    ctx.restore();
+    // Frame drop shadow & paper base (skip opaque fill in AR mode so camera stream stays visible)
+    if (!arCameraActive) {
+      ctx.save();
+      ctx.shadowColor = isDarkTheme ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.14)';
+      ctx.shadowBlur = 24 / activeZoom;
+      ctx.shadowOffsetY = 6 / activeZoom;
+      ctx.fillStyle = lightboxMode && lightboxWhiteBackdrop ? '#FFFFFF' : isDarkTheme ? '#18181B' : '#E4E4E7';
+      ctx.fillRect(frameX, frameY, frameW, frameH);
+      ctx.restore();
+    }
 
     // Clip to paper crop frame
     ctx.save();
@@ -268,6 +288,9 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     if (activeImg) {
       const rect = getImageBaseRect(activeImg.width, activeImg.height, frameX, frameY, frameW, frameH);
       ctx.save();
+      if (arCameraActive) {
+        ctx.globalAlpha = arOpacity;
+      }
       ctx.translate(frameX + frameW / 2, frameY + frameH / 2);
       ctx.scale(flip.horizontal ? -1 : 1, flip.vertical ? -1 : 1);
       ctx.translate(-(frameX + frameW / 2), -(frameY + frameH / 2));
@@ -471,6 +494,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     viewTransform,
     lightboxMode,
     lightboxWhiteBackdrop,
+    arCameraActive,
+    arOpacity,
     isDarkTheme,
     getFrameGeometry,
     getImageBaseRect,
@@ -644,6 +669,16 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         if (eyedropperActive) setLoupe(null);
       }}
     >
+      {arCameraActive && (
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          muted
+          className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+        />
+      )}
+
       <canvas
         ref={canvasRef}
         onPointerDown={handlePointerDown}

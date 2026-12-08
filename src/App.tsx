@@ -36,6 +36,7 @@ import { TopActionBar } from './components/TopActionBar';
 import { ToolPanels } from './components/ToolPanels';
 import { ImagePickerModal } from './components/ImagePickerModal';
 import { LightboxOverlay } from './components/LightboxOverlay';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
 export const App: React.FC = () => {
   const initialPrefs = useMemo(() => loadPreferences(), []);
@@ -65,6 +66,11 @@ export const App: React.FC = () => {
   const [wakeLockEnabled, setWakeLockEnabled] = useState<boolean>(false);
   const wakeLockSentinelRef = useRef<WakeLockSentinel | null>(null);
 
+  const [arCameraActive, setArCameraActive] = useState<boolean>(false);
+  const [arOpacity, setArOpacity] = useState<number>(0.45);
+  const [arError, setArError] = useState<string | null>(null);
+  const [arStream, setArStream] = useState<MediaStream | null>(null);
+
   const [sourceCanvas, setSourceCanvas] = useState<HTMLCanvasElement | null>(null);
   const [isLoadingImage, setIsLoadingImage] = useState<boolean>(true);
   const [imageError, setImageError] = useState<string | null>(null);
@@ -92,6 +98,7 @@ export const App: React.FC = () => {
         thresholdBias: analysis.thresholdBias,
         blurRadius: analysis.blurRadius,
         sampleSize: analysis.sampleSize,
+        limitedPalette: analysis.limitedPalette,
       },
       flip,
       cropTransform,
@@ -108,6 +115,7 @@ export const App: React.FC = () => {
     analysis.thresholdBias,
     analysis.blurRadius,
     analysis.sampleSize,
+    analysis.limitedPalette,
     flip,
     cropTransform,
     viewTransform,
@@ -163,6 +171,7 @@ export const App: React.FC = () => {
       posterizeLevels: analysis.posterizeLevels,
       thresholdBias: analysis.thresholdBias,
       blurRadius: analysis.blurRadius,
+      limitedPalette: analysis.limitedPalette,
     });
   }, [
     sourceCanvas,
@@ -170,7 +179,50 @@ export const App: React.FC = () => {
     analysis.posterizeLevels,
     analysis.thresholdBias,
     analysis.blurRadius,
+    analysis.limitedPalette,
   ]);
+
+  // AR Camera stream lifecycle
+  const stopArCamera = useCallback(() => {
+    setArStream((prev) => {
+      if (prev) {
+        prev.getTracks().forEach((t) => t.stop());
+      }
+      return null;
+    });
+    setArCameraActive(false);
+  }, []);
+
+  const handleToggleArCamera = async () => {
+    if (arCameraActive) {
+      stopArCamera();
+      return;
+    }
+    setArError(null);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setArError('이 브라우저에서는 카메라 API를 사용할 수 없습니다.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false,
+      });
+      setArStream(stream);
+      setArCameraActive(true);
+    } catch {
+      setArError('카메라 권한이 거부되었거나 연결된 카메라를 찾을 수 없습니다.');
+      setArCameraActive(false);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (arStream) {
+        arStream.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, [arStream]);
 
   // Wake Lock management
   const wakeLockSupported = typeof navigator !== 'undefined' && 'wakeLock' in navigator;
@@ -288,6 +340,7 @@ export const App: React.FC = () => {
   }, []);
 
   const handleEnterLightbox = () => {
+    stopArCamera();
     setAnalysis((prev) => ({ ...prev, eyedropperActive: false }));
     setLightboxMode(true);
     setSheetOpen(false);
@@ -353,6 +406,9 @@ export const App: React.FC = () => {
             sampleSize={analysis.sampleSize}
             lightboxMode={lightboxMode}
             lightboxWhiteBackdrop={lightboxWhiteBackdrop}
+            arCameraActive={arCameraActive}
+            arOpacity={arOpacity}
+            arStream={arStream}
             isDarkTheme={theme === 'dark'}
             onCropChange={setCropTransform}
             onViewChange={setViewTransform}
@@ -428,6 +484,9 @@ export const App: React.FC = () => {
                 wakeLockEnabled={wakeLockEnabled}
                 wakeLockSupported={wakeLockSupported}
                 lightboxWhiteBackdrop={lightboxWhiteBackdrop}
+                arCameraActive={arCameraActive}
+                arOpacity={arOpacity}
+                arError={arError}
                 onPaperChange={setPaper}
                 onGridChange={setGrid}
                 onAnalysisChange={setAnalysis}
@@ -440,6 +499,8 @@ export const App: React.FC = () => {
                 onToggleWakeLock={handleToggleWakeLock}
                 onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
                 onToggleLightboxWhite={() => setLightboxWhiteBackdrop((b) => !b)}
+                onToggleArCamera={handleToggleArCamera}
+                onArOpacityChange={setArOpacity}
               />
             </div>
           </aside>
@@ -476,6 +537,9 @@ export const App: React.FC = () => {
                   wakeLockEnabled={wakeLockEnabled}
                   wakeLockSupported={wakeLockSupported}
                   lightboxWhiteBackdrop={lightboxWhiteBackdrop}
+                  arCameraActive={arCameraActive}
+                  arOpacity={arOpacity}
+                  arError={arError}
                   onPaperChange={setPaper}
                   onGridChange={setGrid}
                   onAnalysisChange={setAnalysis}
@@ -488,6 +552,8 @@ export const App: React.FC = () => {
                   onToggleWakeLock={handleToggleWakeLock}
                   onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
                   onToggleLightboxWhite={() => setLightboxWhiteBackdrop((b) => !b)}
+                  onToggleArCamera={handleToggleArCamera}
+                  onArOpacityChange={setArOpacity}
                 />
               </div>
             </div>
@@ -531,6 +597,9 @@ export const App: React.FC = () => {
 
       {/* Lightbox Touch-Lock Overlay */}
       <LightboxOverlay active={lightboxMode} onUnlock={() => setLightboxMode(false)} />
+
+      {/* Offline Status Indicator */}
+      <OfflineIndicator />
     </div>
   );
 };

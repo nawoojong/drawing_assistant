@@ -13,12 +13,14 @@ import {
   Trash2,
   Lightbulb,
   ShieldCheck,
+  Camera,
 } from 'lucide-react';
-import { GRID_COLOR_MAP, PAPER_PRESETS } from '../constants/presets';
+import { GRID_COLOR_MAP, LIMITED_PALETTES, PAPER_PRESETS } from '../constants/presets';
 import {
   AnalysisSettings,
   GridColorPreset,
   GridSettings,
+  LimitedPaletteId,
   PaperSettings,
   PickedColor,
   PosterizeLevel,
@@ -27,6 +29,7 @@ import {
   Unit,
 } from '../types';
 import { computeSquareGridMetrics, formatDimension, toMm } from '../utils/gridMath';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface ToolPanelsProps {
   activeTab: ToolTab;
@@ -39,6 +42,9 @@ interface ToolPanelsProps {
   wakeLockEnabled: boolean;
   wakeLockSupported: boolean;
   lightboxWhiteBackdrop: boolean;
+  arCameraActive: boolean;
+  arOpacity: number;
+  arError: string | null;
   onPaperChange: (next: PaperSettings) => void;
   onGridChange: (next: GridSettings) => void;
   onAnalysisChange: (next: AnalysisSettings) => void;
@@ -51,6 +57,8 @@ interface ToolPanelsProps {
   onToggleWakeLock: () => void;
   onToggleTheme: () => void;
   onToggleLightboxWhite: () => void;
+  onToggleArCamera: () => void;
+  onArOpacityChange: (opacity: number) => void;
 }
 
 export const ToolPanels: React.FC<ToolPanelsProps> = ({
@@ -64,6 +72,9 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
   wakeLockEnabled,
   wakeLockSupported,
   lightboxWhiteBackdrop,
+  arCameraActive,
+  arOpacity,
+  arError,
   onPaperChange,
   onGridChange,
   onAnalysisChange,
@@ -76,6 +87,8 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
   onToggleWakeLock,
   onToggleTheme,
   onToggleLightboxWhite,
+  onToggleArCamera,
+  onArOpacityChange,
 }) => {
   const [copiedHex, setCopiedHex] = useState<string | null>(null);
 
@@ -655,6 +668,58 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
               className="w-full studio-slider"
             />
           </div>
+
+          {/* Limited Palette Simulation (Phase 4) */}
+          <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium">제한 팔레트 시뮬레이션</span>
+              {analysis.grayscale && analysis.limitedPalette !== 'none' && (
+                <span className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                  흑백 모드 중엔 비활성
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 gap-1.5">
+              {LIMITED_PALETTES.map((pal) => {
+                const isSelected = analysis.limitedPalette === pal.id;
+                return (
+                  <button
+                    key={pal.id}
+                    type="button"
+                    onClick={() =>
+                      onAnalysisChange({
+                        ...analysis,
+                        limitedPalette: pal.id as LimitedPaletteId,
+                        grayscale: pal.id !== 'none' ? false : analysis.grayscale,
+                      })
+                    }
+                    className={`min-h-[42px] px-3 py-2 rounded-lg border text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-zinc-900 text-zinc-50 border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950 dark:border-zinc-100'
+                        : 'bg-zinc-50 dark:bg-[#141416] border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium truncate">{pal.name}</div>
+                      <div className="text-[10px] opacity-70 truncate">{pal.subtitle}</div>
+                    </div>
+                    {pal.pigments.length > 0 && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        {pal.pigments.map((pig) => (
+                          <span
+                            key={pig.name}
+                            title={pig.name}
+                            className="w-4 h-4 rounded-xs border border-black/20 dark:border-white/25"
+                            style={{ backgroundColor: pig.hex }}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         {/* Eyedropper & Color Mixing Guide */}
@@ -824,6 +889,51 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
         </button>
       </div>
 
+      {/* AR Camera Overlay (Phase 4) */}
+      <div className="p-4 rounded-xl bg-zinc-100 dark:bg-[#141416] border border-zinc-200 dark:border-zinc-800 space-y-3">
+        <div>
+          <div className="text-xs font-semibold">AR 카메라 비교 오버레이</div>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
+            후면 카메라로 실제 도화지를 비추면서 반투명 레퍼런스와 비율·선 각도를 겹쳐 비교합니다.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onToggleArCamera}
+          className={`w-full min-h-[44px] rounded-xl text-xs font-semibold flex items-center justify-center gap-2 border transition-colors cursor-pointer ${
+            arCameraActive
+              ? 'bg-rose-600 text-white border-rose-600 hover:bg-rose-700'
+              : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800'
+          }`}
+        >
+          <Camera className="w-4 h-4" />
+          <span>{arCameraActive ? 'AR 카메라 비교 종료' : 'AR 카메라 비교 시작'}</span>
+        </button>
+
+        {arCameraActive && (
+          <div>
+            <div className="flex justify-between text-xs mb-1">
+              <span className="text-zinc-500 dark:text-zinc-400">레퍼런스 투명도</span>
+              <span className="font-mono-tabular">{Math.round(arOpacity * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={0.15}
+              max={0.85}
+              step={0.05}
+              value={arOpacity}
+              onChange={(e) => onArOpacityChange(Number(e.target.value))}
+              className="w-full studio-slider"
+            />
+          </div>
+        )}
+
+        {arError && (
+          <p className="text-xs text-rose-500 dark:text-rose-400">{arError}</p>
+        )}
+      </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         <button
           type="button"
@@ -867,6 +977,8 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
           <span className="text-xs font-mono-tabular">{theme === 'dark' ? 'DARK' : 'LIGHT'}</span>
         </button>
       </div>
+
+      <PWAInstallButton />
 
       <button
         type="button"
