@@ -675,7 +675,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
           autoPlay
           playsInline
           muted
-          className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+          className="absolute inset-0 z-0 w-full h-full object-cover pointer-events-none"
         />
       )}
 
@@ -686,7 +686,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         onWheel={handleWheel}
-        className={`w-full h-full block touch-none ${
+        className={`relative z-10 w-full h-full block touch-none ${
           eyedropperActive
             ? 'cursor-crosshair'
             : mode === 'crop'

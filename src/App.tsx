@@ -6,6 +6,7 @@ import {
   EyeOff,
   Grid3x3,
   Lightbulb,
+  RotateCcw,
 } from 'lucide-react';
 import { SAMPLE_REFERENCES } from './constants/presets';
 import {
@@ -54,8 +55,8 @@ export const App: React.FC = () => {
   const [activeSampleId, setActiveSampleId] = useState<string | null>(initialPrefs.activeSampleId);
   const [savedSwatches, setSavedSwatches] = useState<PickedColor[]>(initialPrefs.savedSwatches);
 
-  const [mode, setMode] = useState<WorkspaceMode>('sketch');
-  const [activeTab, setActiveTab] = useState<ToolTab>('grid');
+  const [mode, setMode] = useState<WorkspaceMode>('crop');
+  const [activeTab, setActiveTab] = useState<ToolTab>('crop');
   const [sheetOpen, setSheetOpen] = useState<boolean>(false);
   const [zoomPanLocked, setZoomPanLocked] = useState<boolean>(false);
   const [uiHidden, setUiHidden] = useState<boolean>(false);
@@ -369,6 +370,11 @@ export const App: React.FC = () => {
   ];
 
   const showChrome = !uiHidden && !lightboxMode;
+  const isViewModified =
+    mode === 'sketch' &&
+    (Math.abs(viewTransform.zoom - 1) > 0.02 ||
+      Math.abs(viewTransform.panX) > 4 ||
+      Math.abs(viewTransform.panY) > 4);
 
   return (
     <div className="h-[100dvh] w-screen overflow-hidden flex flex-col bg-[#F5F5F7] dark:bg-[#141416] text-[#18181B] dark:text-[#F5F5F7]">
@@ -427,6 +433,19 @@ export const App: React.FC = () => {
             <div className="absolute top-4 left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl bg-rose-950/90 text-rose-100 border border-rose-500/40 text-xs shadow-lg">
               {imageError}
             </div>
+          )}
+
+          {/* Contextual View Reset button on canvas when zoomed or panned in Draw mode */}
+          {showChrome && isViewModified && (
+            <button
+              type="button"
+              onClick={() => setViewTransform({ panX: 0, panY: 0, zoom: 1 })}
+              className="absolute top-3 left-3 z-20 min-h-[36px] px-2.5 rounded-lg bg-zinc-900/80 text-zinc-100 border border-white/15 backdrop-blur-md shadow-md flex items-center gap-1.5 text-[11px] font-mono-tabular hover:bg-zinc-900 transition-colors cursor-pointer"
+              title="화면 확대·이동 100%로 되돌리기"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{Math.round(viewTransform.zoom * 100)}% · 원래대로</span>
+            </button>
           )}
 
           {/* Fixed-coordinate Restore UI Button when Clean View is active */}
@@ -494,7 +513,6 @@ export const App: React.FC = () => {
                 onRemoveSwatch={handleRemoveSwatch}
                 onSelectSwatch={(sw) => setPickedColor(sw)}
                 onFitCrop={handleFitCrop}
-                onResetView={() => setViewTransform({ panX: 0, panY: 0, zoom: 1 })}
                 onEnterLightbox={handleEnterLightbox}
                 onToggleWakeLock={handleToggleWakeLock}
                 onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
@@ -507,83 +525,80 @@ export const App: React.FC = () => {
         )}
       </div>
 
-      {/* Mobile/Tablet Collapsible Bottom Sheet + 4-Tab Dock */}
-      {showChrome && (
-        <div className="lg:hidden relative z-30 shrink-0">
-          {sheetOpen && (
-            <div className="absolute bottom-full left-0 right-0 max-h-[52dvh] flex flex-col rounded-t-2xl bg-white/95 dark:bg-[#1C1C20]/95 backdrop-blur-md border-t border-zinc-200 dark:border-zinc-800 shadow-2xl">
-              <div className="flex items-center justify-between px-4 py-2 border-b border-zinc-200/70 dark:border-zinc-800/80 shrink-0">
-                <span className="text-xs font-semibold">
-                  {tabs.find((t) => t.id === activeTab)?.label}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSheetOpen(false)}
-                  className="min-w-[40px] min-h-[36px] flex items-center justify-end text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
-                  aria-label="패널 접기"
-                >
-                  <ChevronDown className="w-5 h-5" />
-                </button>
-              </div>
-              <div className="overflow-y-auto p-4">
-                <ToolPanels
-                  activeTab={activeTab}
-                  paper={paper}
-                  grid={grid}
-                  analysis={analysis}
-                  pickedColor={pickedColor}
-                  savedSwatches={savedSwatches}
-                  theme={theme}
-                  wakeLockEnabled={wakeLockEnabled}
-                  wakeLockSupported={wakeLockSupported}
-                  lightboxWhiteBackdrop={lightboxWhiteBackdrop}
-                  arCameraActive={arCameraActive}
-                  arOpacity={arOpacity}
-                  arError={arError}
-                  onPaperChange={setPaper}
-                  onGridChange={setGrid}
-                  onAnalysisChange={setAnalysis}
-                  onSaveSwatch={handleSaveSwatch}
-                  onRemoveSwatch={handleRemoveSwatch}
-                  onSelectSwatch={(sw) => setPickedColor(sw)}
-                  onFitCrop={handleFitCrop}
-                  onResetView={() => setViewTransform({ panX: 0, panY: 0, zoom: 1 })}
-                  onEnterLightbox={handleEnterLightbox}
-                  onToggleWakeLock={handleToggleWakeLock}
-                  onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
-                  onToggleLightboxWhite={() => setLightboxWhiteBackdrop((b) => !b)}
-                  onToggleArCamera={handleToggleArCamera}
-                  onArOpacityChange={setArOpacity}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Bottom 4-Tab Dock */}
-          <nav
-            aria-label="드로잉 도구 탭"
-            className="grid grid-cols-4 h-15 pb-safe bg-white/95 dark:bg-[#1C1C20]/95 backdrop-blur-md border-t border-zinc-200 dark:border-zinc-800"
-          >
-            {tabs.map((t) => {
-              const isActive = activeTab === t.id && sheetOpen;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => handleTabClick(t.id)}
-                  className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-                    isActive
-                      ? 'text-zinc-950 dark:text-zinc-50'
-                      : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
-                  }`}
-                >
-                  {t.icon}
-                  <span className="text-[11px] font-medium whitespace-nowrap">{t.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+      {/* Mobile/Tablet Docked Tool Sheet (resizes main canvas cleanly above it instead of covering the drawing) */}
+      {showChrome && sheetOpen && (
+        <div className="lg:hidden relative z-30 shrink-0 max-h-[38dvh] flex flex-col bg-white/95 dark:bg-[#1C1C20]/95 backdrop-blur-md border-t border-zinc-200 dark:border-zinc-800 shadow-lg">
+          <div className="flex items-center justify-between px-4 py-1.5 border-b border-zinc-200/70 dark:border-zinc-800/80 shrink-0">
+            <span className="text-xs font-semibold">
+              {tabs.find((t) => t.id === activeTab)?.label}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSheetOpen(false)}
+              className="min-w-[40px] min-h-[36px] flex items-center justify-end text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+              aria-label="패널 접기"
+            >
+              <ChevronDown className="w-5 h-5" />
+            </button>
+          </div>
+          <div className="overflow-y-auto p-3.5">
+            <ToolPanels
+              activeTab={activeTab}
+              paper={paper}
+              grid={grid}
+              analysis={analysis}
+              pickedColor={pickedColor}
+              savedSwatches={savedSwatches}
+              theme={theme}
+              wakeLockEnabled={wakeLockEnabled}
+              wakeLockSupported={wakeLockSupported}
+              lightboxWhiteBackdrop={lightboxWhiteBackdrop}
+              arCameraActive={arCameraActive}
+              arOpacity={arOpacity}
+              arError={arError}
+              onPaperChange={setPaper}
+              onGridChange={setGrid}
+              onAnalysisChange={setAnalysis}
+              onSaveSwatch={handleSaveSwatch}
+              onRemoveSwatch={handleRemoveSwatch}
+              onSelectSwatch={(sw) => setPickedColor(sw)}
+              onFitCrop={handleFitCrop}
+              onEnterLightbox={handleEnterLightbox}
+              onToggleWakeLock={handleToggleWakeLock}
+              onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
+              onToggleLightboxWhite={() => setLightboxWhiteBackdrop((b) => !b)}
+              onToggleArCamera={handleToggleArCamera}
+              onArOpacityChange={setArOpacity}
+            />
+          </div>
         </div>
+      )}
+
+      {/* Mobile/Tablet Bottom 4-Tab Dock */}
+      {showChrome && (
+        <nav
+          aria-label="드로잉 도구 탭"
+          className="lg:hidden relative z-30 shrink-0 grid grid-cols-4 h-15 pb-safe bg-white/95 dark:bg-[#1C1C20]/95 backdrop-blur-md border-t border-zinc-200 dark:border-zinc-800"
+        >
+          {tabs.map((t) => {
+            const isActive = activeTab === t.id && sheetOpen;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => handleTabClick(t.id)}
+                className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+                  isActive
+                    ? 'text-zinc-950 dark:text-zinc-50'
+                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                }`}
+              >
+                {t.icon}
+                <span className="text-[11px] font-medium whitespace-nowrap">{t.label}</span>
+              </button>
+            );
+          })}
+        </nav>
       )}
 
       {/* Image Picker Modal */}

@@ -3,7 +3,6 @@ import {
   ArrowLeftRight,
   Check,
   Copy,
-  Maximize2,
   Minus,
   Pipette,
   Plus,
@@ -52,7 +51,6 @@ interface ToolPanelsProps {
   onRemoveSwatch: (hex: string) => void;
   onSelectSwatch: (color: PickedColor) => void;
   onFitCrop: (mode: 'cover' | 'contain' | 'reset') => void;
-  onResetView: () => void;
   onEnterLightbox: () => void;
   onToggleWakeLock: () => void;
   onToggleTheme: () => void;
@@ -82,7 +80,6 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
   onRemoveSwatch,
   onSelectSwatch,
   onFitCrop,
-  onResetView,
   onEnterLightbox,
   onToggleWakeLock,
   onToggleTheme,
@@ -304,7 +301,7 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
             className="min-h-[40px] px-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#141416] text-xs font-medium flex items-center gap-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer whitespace-nowrap"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>초기화</span>
+            <span>크롭 초기화</span>
           </button>
         </div>
       </div>
@@ -588,22 +585,43 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <div className="text-xs font-medium">흑백 명암 변환</div>
+              <div className="text-xs font-medium">색상 모드</div>
               <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                휘도 기반 (Y = 0.299R + 0.587G + 0.114B)
+                휘도 기반 흑백 변환 (Y = 0.299R + 0.587G + 0.114B)
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => onAnalysisChange({ ...analysis, grayscale: !analysis.grayscale })}
-              className={`min-h-[40px] px-4 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
-                analysis.grayscale
-                  ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950'
-                  : 'bg-zinc-50 dark:bg-[#141416] border-zinc-200 dark:border-zinc-800'
-              }`}
+            <div
+              className="flex p-0.5 rounded-lg bg-zinc-100 dark:bg-[#141416] border border-zinc-200 dark:border-zinc-800 shrink-0"
+              role="radiogroup"
+              aria-label="색상 모드 선택"
             >
-              {analysis.grayscale ? '흑백 활성' : '컬러 보기'}
-            </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!analysis.grayscale}
+                onClick={() => onAnalysisChange({ ...analysis, grayscale: false })}
+                className={`min-h-[34px] px-3 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  !analysis.grayscale
+                    ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50 shadow-xs'
+                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                }`}
+              >
+                컬러
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={analysis.grayscale}
+                onClick={() => onAnalysisChange({ ...analysis, grayscale: true })}
+                className={`min-h-[34px] px-3 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  analysis.grayscale
+                    ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50 shadow-xs'
+                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                }`}
+              >
+                흑백
+              </button>
+            </div>
           </div>
 
           <div>
@@ -979,15 +997,6 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
       </div>
 
       <PWAInstallButton />
-
-      <button
-        type="button"
-        onClick={onResetView}
-        className="w-full min-h-[42px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#141416] text-xs font-medium flex items-center justify-center gap-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
-      >
-        <Maximize2 className="w-3.5 h-3.5" />
-        <span>스케치 뷰 확대·이동 초기화 (100%)</span>
-      </button>
     </div>
   );
 };
