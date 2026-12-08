@@ -1,0 +1,5 @@
+{
+  "name": "Atelier Grid — 사진 기반 드로잉/페인팅 보조 앱",
+  "description": "정사각형 그리드, 도화지 비율 크롭, 노탄(Notan) 명암 분석, 스퀸트 블러, 조색 스포이드, 라이트박스를 지원하는 디지털 드로잉 레퍼런스 뷰어",
+  "requestFramePermissions": []
+}
