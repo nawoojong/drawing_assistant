@@ -5,8 +5,8 @@ import {
   Crop,
   EyeOff,
   Grid3x3,
-  Lightbulb,
   RotateCcw,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { SAMPLE_REFERENCES } from './constants/presets';
 import {
@@ -366,7 +366,7 @@ export const App: React.FC = () => {
     { id: 'crop', label: '비율·크롭', icon: <Crop className="w-5 h-5" /> },
     { id: 'grid', label: '그리드', icon: <Grid3x3 className="w-5 h-5" /> },
     { id: 'value', label: '명암·색상', icon: <Contrast className="w-5 h-5" /> },
-    { id: 'lightbox', label: '라이트박스', icon: <Lightbulb className="w-5 h-5" /> },
+    { id: 'lightbox', label: '작업·설정', icon: <SlidersHorizontal className="w-5 h-5" /> },
   ];
 
   const showChrome = !uiHidden && !lightboxMode;

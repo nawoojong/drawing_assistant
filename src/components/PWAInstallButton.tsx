@@ -1,10 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Download, HelpCircle, Share, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 export const PWAInstallButton: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
+  const [swActive, setSwActive] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .getRegistration()
+        .then((reg) => setSwActive(Boolean(reg?.active || reg?.installing || reg?.waiting)))
+        .catch(() => setSwActive(false));
+    }
+  }, [showGuide]);
 
   if (isInstalled) {
     return (
@@ -27,6 +37,8 @@ export const PWAInstallButton: React.FC = () => {
       </button>
     );
   }
+
+  const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
 
   return (
     <>
@@ -60,17 +72,27 @@ export const PWAInstallButton: React.FC = () => {
               </button>
             </div>
 
+            {isInIframe && (
+              <p className="text-xs text-amber-600 dark:text-amber-400 leading-relaxed">
+                현재 미리보기 프레임(iframe) 안에서 실행 중이라 브라우저 설치 버튼이 차단됩니다. GitHub Pages 주소를 Safari 또는 Chrome에서 직접 열어 주세요.
+              </p>
+            )}
+
             {isIOS ? (
               <ol className="text-xs text-zinc-600 dark:text-zinc-300 space-y-2 leading-relaxed">
-                <li>1. 반드시 <strong>Safari 브라우저</strong>에서 앱 URL을 직접 여세요. (인앱 브라우저/임베디드 화면에서는 설치 메뉴가 제한됩니다)</li>
+                <li>1. 반드시 <strong>Safari 브라우저</strong>에서 앱 URL을 직접 여세요.</li>
                 <li>2. 하단 또는 상단의 <strong>공유(Share)</strong> 버튼을 누른 뒤 <strong>홈 화면에 추가</strong>를 선택하세요.</li>
               </ol>
             ) : (
               <ol className="text-xs text-zinc-600 dark:text-zinc-300 space-y-2 leading-relaxed">
-                <li>1. 브라우저 임베디드 창(미리보기)이나 인앱 브라우저가 아닌 <strong>Chrome / Edge / 삼성 인터넷</strong> 주소창에서 직접 열어주세요.</li>
-                <li>2. 주소창 우측 설치 아이콘 또는 브라우저 메뉴(<strong>⋮</strong>) → <strong>홈 화면에 추가 / 앱 설치</strong>를 선택하면 오프라인 앱으로 저장됩니다.</li>
+                <li>1. <strong>Chrome / Edge / 삼성 인터넷</strong> 주소창에서 직접 열어주세요.</li>
+                <li>2. 주소창 우측 설치 아이콘 또는 브라우저 메뉴(<strong>⋮</strong>) → <strong>홈 화면에 추가 / 앱 설치</strong>를 선택하면 오프라인 앱으로 설치됩니다.</li>
               </ol>
             )}
+
+            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 font-mono-tabular">
+              오프라인 캐시 상태: {swActive ? '활성 (준비됨)' : '대기 또는 미지원 환경'}
+            </div>
 
             <button
               type="button"

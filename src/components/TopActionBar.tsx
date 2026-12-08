@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Check,
   Crop,
   Eye,
   FlipHorizontal2,
@@ -7,7 +8,6 @@ import {
   ImagePlus,
   Lock,
   LockOpen,
-  Hand,
 } from 'lucide-react';
 import { FlipState, WorkspaceMode } from '../types';
 
@@ -58,11 +58,11 @@ export const TopActionBar: React.FC<TopActionBarProps> = ({
         )}
       </div>
 
-      {/* Center: Explicit Mode Toggle (구도 크롭 vs 그리기) */}
+      {/* Center: Explicit Mode Toggle (구도 크롭 vs 구도 확정) */}
       <div
         className="flex items-center p-0.5 sm:p-1 rounded-lg bg-zinc-100 dark:bg-[#141416] border border-zinc-200 dark:border-zinc-800 shrink-0"
         role="tablist"
-        aria-label="작업 모드 선택"
+        aria-label="구도 상태 선택"
       >
         <button
           type="button"
@@ -89,12 +89,12 @@ export const TopActionBar: React.FC<TopActionBarProps> = ({
               : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
           }`}
         >
-          <Hand className="w-3.5 h-3.5 shrink-0" />
-          <span>그리기</span>
+          <Check className="w-3.5 h-3.5 shrink-0" />
+          <span>구도 확정</span>
         </button>
       </div>
 
-      {/* Right: Flip, Zoom Lock, Clean View (compact on mobile portrait so Eye icon never clips) */}
+      {/* Right: Flip, Zoom Lock, Clean View */}
       <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
         <button
           type="button"
