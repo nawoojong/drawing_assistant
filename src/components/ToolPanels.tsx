@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   Check,
@@ -88,6 +88,18 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
   onArOpacityChange,
 }) => {
   const [copiedHex, setCopiedHex] = useState<string | null>(null);
+  const [editingAxis, setEditingAxis] = useState<'w' | 'h' | null>(null);
+  const [wDraft, setWDraft] = useState<string>(() => formatDimension(paper.widthMm, paper.unit));
+  const [hDraft, setHDraft] = useState<string>(() => formatDimension(paper.heightMm, paper.unit));
+
+  useEffect(() => {
+    if (editingAxis !== 'w') {
+      setWDraft(formatDimension(paper.widthMm, paper.unit));
+    }
+    if (editingAxis !== 'h') {
+      setHDraft(formatDimension(paper.heightMm, paper.unit));
+    }
+  }, [paper.widthMm, paper.heightMm, paper.unit, editingAxis]);
 
   const metrics = computeSquareGridMetrics(
     paper.widthMm,
@@ -128,12 +140,22 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
     onPaperChange({ ...paper, unit: nextUnit });
   };
 
-  const handleDimensionInput = (axis: 'w' | 'h', rawValue: string) => {
-    const num = parseFloat(rawValue);
+  const handleDimensionDraftChange = (axis: 'w' | 'h', rawValue: string) => {
+    // Allow empty string or partial decimal numbers while typing
+    const cleaned = rawValue.replace(/[^0-9.]/g, '');
+    const parts = cleaned.split('.');
+    const normalized = parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : cleaned;
+
+    if (axis === 'w') setWDraft(normalized);
+    else setHDraft(normalized);
+
+    const num = parseFloat(normalized);
     if (!Number.isFinite(num) || num <= 0) return;
-    const mm = Math.max(10, Math.min(3000, toMm(num, paper.unit)));
-    const nextW = axis === 'w' ? mm : paper.widthMm;
-    const nextH = axis === 'h' ? mm : paper.heightMm;
+    const rawMm = toMm(num, paper.unit);
+    if (rawMm < 5) return; // Wait until user finishes typing multi-digit value or blurs
+    const clampedMm = Math.min(3000, rawMm);
+    const nextW = axis === 'w' ? clampedMm : paper.widthMm;
+    const nextH = axis === 'h' ? clampedMm : paper.heightMm;
     onPaperChange({
       ...paper,
       presetId: 'custom',
@@ -141,6 +163,29 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
       heightMm: nextH,
       isLandscape: nextW >= nextH,
     });
+  };
+
+  const commitDimensionDraft = (axis: 'w' | 'h') => {
+    setEditingAxis(null);
+    const raw = axis === 'w' ? wDraft : hDraft;
+    const num = parseFloat(raw);
+    if (!Number.isFinite(num) || num <= 0) {
+      if (axis === 'w') setWDraft(formatDimension(paper.widthMm, paper.unit));
+      else setHDraft(formatDimension(paper.heightMm, paper.unit));
+      return;
+    }
+    const clampedMm = Math.max(10, Math.min(3000, toMm(num, paper.unit)));
+    const nextW = axis === 'w' ? clampedMm : paper.widthMm;
+    const nextH = axis === 'h' ? clampedMm : paper.heightMm;
+    onPaperChange({
+      ...paper,
+      presetId: 'custom',
+      widthMm: nextW,
+      heightMm: nextH,
+      isLandscape: nextW >= nextH,
+    });
+    if (axis === 'w') setWDraft(formatDimension(nextW, paper.unit));
+    else setHDraft(formatDimension(nextH, paper.unit));
   };
 
   if (activeTab === 'crop') {
@@ -211,11 +256,19 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
                 가로 W ({paper.unit})
               </span>
               <input
-                type="number"
-                step={paper.unit === 'inch' ? '0.1' : '1'}
-                min="1"
-                value={formatDimension(paper.widthMm, paper.unit)}
-                onChange={(e) => handleDimensionInput('w', e.target.value)}
+                type="text"
+                inputMode="decimal"
+                value={wDraft}
+                onFocus={(e) => {
+                  setEditingAxis('w');
+                  const el = e.currentTarget;
+                  requestAnimationFrame(() => el.select());
+                }}
+                onChange={(e) => handleDimensionDraftChange('w', e.target.value)}
+                onBlur={() => commitDimensionDraft('w')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                }}
                 className="w-full min-h-[40px] px-3 rounded-lg bg-zinc-50 dark:bg-[#141416] border border-zinc-200 dark:border-zinc-800 text-sm font-mono-tabular focus:outline-none focus:ring-2 focus:ring-zinc-400"
               />
             </label>
@@ -224,11 +277,19 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
                 세로 H ({paper.unit})
               </span>
               <input
-                type="number"
-                step={paper.unit === 'inch' ? '0.1' : '1'}
-                min="1"
-                value={formatDimension(paper.heightMm, paper.unit)}
-                onChange={(e) => handleDimensionInput('h', e.target.value)}
+                type="text"
+                inputMode="decimal"
+                value={hDraft}
+                onFocus={(e) => {
+                  setEditingAxis('h');
+                  const el = e.currentTarget;
+                  requestAnimationFrame(() => el.select());
+                }}
+                onChange={(e) => handleDimensionDraftChange('h', e.target.value)}
+                onBlur={() => commitDimensionDraft('h')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                }}
                 className="w-full min-h-[40px] px-3 rounded-lg bg-zinc-50 dark:bg-[#141416] border border-zinc-200 dark:border-zinc-800 text-sm font-mono-tabular focus:outline-none focus:ring-2 focus:ring-zinc-400"
               />
             </label>
