@@ -21,6 +21,7 @@ import {
   ViewTransform,
   WorkspaceMode,
 } from './types';
+import { getEffectiveMarginMm } from './utils/gridMath';
 import {
   computeFilteredCanvas,
   loadAndDownsampleFile,
@@ -313,9 +314,12 @@ export const App: React.FC = () => {
       setCropTransform({ offsetX: 0, offsetY: 0, scale: 1 });
       return;
     }
-    // Fit entire image inside paper frame (contain)
+    // Fit entire image inside drawable inner frame (accounting for grid margin)
     const imgRatio = sourceCanvas.width / sourceCanvas.height;
-    const paperRatio = paper.widthMm / Math.max(1, paper.heightMm);
+    const effMargin = getEffectiveMarginMm(paper.widthMm, paper.heightMm, grid.marginMm);
+    const innerW = Math.max(10, paper.widthMm - 2 * effMargin);
+    const innerH = Math.max(10, paper.heightMm - 2 * effMargin);
+    const paperRatio = innerW / innerH;
     const scaleRatio =
       imgRatio > paperRatio ? paperRatio / imgRatio : imgRatio / paperRatio;
     setCropTransform({

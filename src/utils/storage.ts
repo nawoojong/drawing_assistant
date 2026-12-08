@@ -19,6 +19,7 @@ export const DEFAULT_PREFERENCES: PersistedPreferences = {
     squareCols: 6,
     dividedCols: 3,
     dividedRows: 3,
+    marginMm: 0,
     showDiagonals: false,
     showGoldenRatio: false,
     showCoordinates: true,

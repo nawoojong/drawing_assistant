@@ -10,7 +10,7 @@ import {
   ViewTransform,
   WorkspaceMode,
 } from '../types';
-import { getColLabel } from '../utils/gridMath';
+import { getColLabel, getEffectiveMarginMm } from '../utils/gridMath';
 import { samplePixelColor } from '../utils/imageProcessing';
 
 interface CanvasStageProps {
@@ -108,7 +108,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     return () => ro.disconnect();
   }, []);
 
-  // Compute paper crop frame geometry inside viewport
+  // Compute paper crop frame geometry and drawable inner area (accounting for grid margin)
   const getFrameGeometry = useCallback(() => {
     const paperRatio = Math.max(0.1, paper.widthMm / Math.max(1, paper.heightMm));
     const pad = size.w < 640 ? 28 : 56;
@@ -124,8 +124,16 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
     const frameX = (size.w - frameW) / 2;
     const frameY = (size.h - frameH) / 2;
-    return { frameX, frameY, frameW, frameH };
-  }, [paper.widthMm, paper.heightMm, size.w, size.h]);
+
+    const effMarginMm = getEffectiveMarginMm(paper.widthMm, paper.heightMm, grid.marginMm ?? 0);
+    const marginPx = (effMarginMm / Math.max(1, paper.widthMm)) * frameW;
+    const innerX = frameX + marginPx;
+    const innerY = frameY + marginPx;
+    const innerW = Math.max(10, frameW - 2 * marginPx);
+    const innerH = Math.max(10, frameH - 2 * marginPx);
+
+    return { frameX, frameY, frameW, frameH, innerX, innerY, innerW, innerH, marginPx };
+  }, [paper.widthMm, paper.heightMm, grid.marginMm, size.w, size.h]);
 
   // Compute image placement inside the unzoomed frame
   const getImageBaseRect = useCallback(
@@ -153,7 +161,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       const colorCanvas = sourceCanvas ?? filteredCanvas;
       if (!displayCanvas || !colorCanvas) return;
 
-      const { frameX, frameY, frameW, frameH } = getFrameGeometry();
+      const { innerX, innerY, innerW, innerH } = getFrameGeometry();
       const centerX = size.w / 2;
       const centerY = size.h / 2;
 
@@ -165,19 +173,19 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       const localX = (sx - centerX - activePanX) / activeZoom + centerX;
       const localY = (sy - centerY - activePanY) / activeZoom + centerY;
 
-      // Invert flip within frame
-      const frameCenterX = frameX + frameW / 2;
-      const frameCenterY = frameY + frameH / 2;
+      // Invert flip within inner drawable frame
+      const frameCenterX = innerX + innerW / 2;
+      const frameCenterY = innerY + innerH / 2;
       const unflippedX = flip.horizontal ? 2 * frameCenterX - localX : localX;
       const unflippedY = flip.vertical ? 2 * frameCenterY - localY : localY;
 
       const rect = getImageBaseRect(
         colorCanvas.width,
         colorCanvas.height,
-        frameX,
-        frameY,
-        frameW,
-        frameH,
+        innerX,
+        innerY,
+        innerW,
+        innerH,
       );
 
       const u = (unflippedX - rect.x) / rect.w;
@@ -244,7 +252,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     }
 
     const activeImg = filteredCanvas ?? sourceCanvas;
-    const { frameX, frameY, frameW, frameH } = getFrameGeometry();
+    const { frameX, frameY, frameW, frameH, innerX, innerY, innerW, innerH, marginPx } =
+      getFrameGeometry();
 
     const activeZoom = mode === 'sketch' ? viewTransform.zoom : 1;
     const activePanX = mode === 'sketch' ? viewTransform.panX : 0;
@@ -258,93 +267,119 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
     // In Crop mode, draw dimmed full image outside crop frame so user sees framing context
     if (activeImg && mode === 'crop') {
-      const rect = getImageBaseRect(activeImg.width, activeImg.height, frameX, frameY, frameW, frameH);
+      const rect = getImageBaseRect(activeImg.width, activeImg.height, innerX, innerY, innerW, innerH);
       ctx.save();
       ctx.globalAlpha = 0.26;
-      ctx.translate(frameX + frameW / 2, frameY + frameH / 2);
+      ctx.translate(innerX + innerW / 2, innerY + innerH / 2);
       ctx.scale(flip.horizontal ? -1 : 1, flip.vertical ? -1 : 1);
-      ctx.translate(-(frameX + frameW / 2), -(frameY + frameH / 2));
+      ctx.translate(-(innerX + innerW / 2), -(innerY + innerH / 2));
       ctx.drawImage(activeImg, rect.x, rect.y, rect.w, rect.h);
       ctx.restore();
     }
 
-    // Frame drop shadow & paper base (skip opaque fill in AR mode so camera stream stays visible)
+    // Paper drop shadow & margin mat border (skip opaque fill in AR mode so camera stays visible)
     if (!arCameraActive) {
       ctx.save();
       ctx.shadowColor = isDarkTheme ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.14)';
       ctx.shadowBlur = 24 / activeZoom;
       ctx.shadowOffsetY = 6 / activeZoom;
-      ctx.fillStyle = lightboxMode && lightboxWhiteBackdrop ? '#FFFFFF' : isDarkTheme ? '#18181B' : '#E4E4E7';
-      ctx.fillRect(frameX, frameY, frameW, frameH);
+      if (marginPx > 0.5) {
+        // Draw outer paper mat ring (semi-transparent in crop mode so context stays faintly visible)
+        const matColor =
+          lightboxMode && lightboxWhiteBackdrop
+            ? '#FFFFFF'
+            : mode === 'crop'
+              ? isDarkTheme
+                ? 'rgba(28, 28, 32, 0.72)'
+                : 'rgba(250, 248, 244, 0.78)'
+              : isDarkTheme
+                ? '#27272C'
+                : '#FAF8F4';
+        ctx.fillStyle = matColor;
+        ctx.beginPath();
+        ctx.rect(frameX, frameY, frameW, frameH);
+        ctx.rect(innerX, innerY, innerW, innerH);
+        ctx.fill('evenodd');
+
+        // Fill inner drawing base cleanly
+        ctx.shadowColor = 'transparent';
+        ctx.fillStyle =
+          lightboxMode && lightboxWhiteBackdrop ? '#FFFFFF' : isDarkTheme ? '#18181B' : '#E4E4E7';
+        ctx.fillRect(innerX, innerY, innerW, innerH);
+      } else {
+        ctx.fillStyle =
+          lightboxMode && lightboxWhiteBackdrop ? '#FFFFFF' : isDarkTheme ? '#18181B' : '#E4E4E7';
+        ctx.fillRect(frameX, frameY, frameW, frameH);
+      }
       ctx.restore();
     }
 
-    // Clip to paper crop frame
+    // Clip to inner drawable area (inside margin border)
     ctx.save();
     ctx.beginPath();
-    ctx.rect(frameX, frameY, frameW, frameH);
+    ctx.rect(innerX, innerY, innerW, innerH);
     ctx.clip();
 
     if (activeImg) {
-      const rect = getImageBaseRect(activeImg.width, activeImg.height, frameX, frameY, frameW, frameH);
+      const rect = getImageBaseRect(activeImg.width, activeImg.height, innerX, innerY, innerW, innerH);
       ctx.save();
       if (arCameraActive) {
         ctx.globalAlpha = arOpacity;
       }
-      ctx.translate(frameX + frameW / 2, frameY + frameH / 2);
+      ctx.translate(innerX + innerW / 2, innerY + innerH / 2);
       ctx.scale(flip.horizontal ? -1 : 1, flip.vertical ? -1 : 1);
-      ctx.translate(-(frameX + frameW / 2), -(frameY + frameH / 2));
+      ctx.translate(-(innerX + innerW / 2), -(innerY + innerH / 2));
       ctx.drawImage(activeImg, rect.x, rect.y, rect.w, rect.h);
       ctx.restore();
     }
 
-    // Draw Grid & Guidelines inside clipped frame
-    if (grid.type !== 'none') {
-      const colorInfo = GRID_COLOR_MAP[grid.colorPreset] ?? GRID_COLOR_MAP['dual-white'];
-      const strokeColor = colorInfo.stroke;
-      const baseAlpha = grid.opacity;
-      const lw = grid.lineWidth / Math.max(1, activeZoom * 0.65);
+    // Draw Grid & Guidelines inside clipped inner frame
+    const colorInfo = GRID_COLOR_MAP[grid.colorPreset] ?? GRID_COLOR_MAP['dual-white'];
+    const strokeColor = colorInfo.stroke;
+    const baseAlpha = grid.opacity;
+    const lw = grid.lineWidth / Math.max(1, activeZoom * 0.65);
 
-      const cols = grid.type === 'square' ? Math.max(1, grid.squareCols) : Math.max(1, grid.dividedCols);
-      const stepX = frameW / cols;
-      const stepY = grid.type === 'square' ? stepX : frameH / Math.max(1, grid.dividedRows);
-
-      const drawStrokeSet = (drawPaths: () => void, alphaScale = 1, dashed = false) => {
-        ctx.save();
-        if (dashed) {
-          ctx.setLineDash([5 / activeZoom, 4 / activeZoom]);
-        }
-        if (grid.dualContrast) {
-          ctx.beginPath();
-          drawPaths();
-          ctx.strokeStyle = strokeColor === '#18181B' ? 'rgba(255,255,255,0.65)' : 'rgba(0,0,0,0.6)';
-          ctx.globalAlpha = baseAlpha * alphaScale * 0.85;
-          ctx.lineWidth = lw + 1.6 / Math.max(1, activeZoom * 0.65);
-          ctx.stroke();
-        }
+    const drawStrokeSet = (drawPaths: () => void, alphaScale = 1, dashed = false) => {
+      ctx.save();
+      if (dashed) {
+        ctx.setLineDash([5 / activeZoom, 4 / activeZoom]);
+      }
+      if (grid.dualContrast) {
         ctx.beginPath();
         drawPaths();
-        ctx.strokeStyle = strokeColor;
-        ctx.globalAlpha = baseAlpha * alphaScale;
-        ctx.lineWidth = lw;
+        ctx.strokeStyle = strokeColor === '#18181B' ? 'rgba(255,255,255,0.65)' : 'rgba(0,0,0,0.6)';
+        ctx.globalAlpha = baseAlpha * alphaScale * 0.85;
+        ctx.lineWidth = lw + 1.6 / Math.max(1, activeZoom * 0.65);
         ctx.stroke();
-        ctx.restore();
-      };
+      }
+      ctx.beginPath();
+      drawPaths();
+      ctx.strokeStyle = strokeColor;
+      ctx.globalAlpha = baseAlpha * alphaScale;
+      ctx.lineWidth = lw;
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    if (grid.type !== 'none') {
+      const cols = grid.type === 'square' ? Math.max(1, grid.squareCols) : Math.max(1, grid.dividedCols);
+      const stepX = innerW / cols;
+      const stepY = grid.type === 'square' ? stepX : innerH / Math.max(1, grid.dividedRows);
 
       const numRowsVisible =
-        grid.type === 'square' ? Math.floor(frameH / stepY + 1e-4) : Math.max(1, grid.dividedRows);
-      const maxGridY = grid.type === 'square' ? Math.min(frameH, numRowsVisible * stepY) : frameH;
+        grid.type === 'square' ? Math.floor(innerH / stepY + 1e-4) : Math.max(1, grid.dividedRows);
+      const maxGridY = grid.type === 'square' ? Math.min(innerH, numRowsVisible * stepY) : innerH;
 
       // Cell diagonals (X)
       if (grid.showDiagonals) {
         drawStrokeSet(() => {
           for (let c = 0; c < cols; c++) {
-            const x0 = frameX + c * stepX;
+            const x0 = innerX + c * stepX;
             const x1 = x0 + stepX;
             for (let r = 0; r < numRowsVisible; r++) {
-              const y0 = frameY + r * stepY;
+              const y0 = innerY + r * stepY;
               const y1 = y0 + stepY;
-              if (y1 <= frameY + frameH + 0.5) {
+              if (y1 <= innerY + innerH + 0.5) {
                 ctx.moveTo(x0, y0);
                 ctx.lineTo(x1, y1);
                 ctx.moveTo(x1, y0);
@@ -358,30 +393,30 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       // Primary Grid Lines
       drawStrokeSet(() => {
         for (let c = 1; c < cols; c++) {
-          const x = frameX + c * stepX;
-          ctx.moveTo(x, frameY);
-          ctx.lineTo(x, frameY + frameH);
+          const x = innerX + c * stepX;
+          ctx.moveTo(x, innerY);
+          ctx.lineTo(x, innerY + innerH);
         }
         const totalHoriz =
-          grid.type === 'square' ? Math.floor((frameH - 0.5) / stepY) : Math.max(1, grid.dividedRows) - 1;
+          grid.type === 'square' ? Math.floor((innerH - 0.5) / stepY) : Math.max(1, grid.dividedRows) - 1;
         for (let r = 1; r <= totalHoriz; r++) {
-          const y = frameY + r * stepY;
-          ctx.moveTo(frameX, y);
-          ctx.lineTo(frameX + frameW, y);
+          const y = innerY + r * stepY;
+          ctx.moveTo(innerX, y);
+          ctx.lineTo(innerX + innerW, y);
         }
       }, 1);
 
       // Remainder margin indicator for non-integer Ny in square grid
-      if (grid.type === 'square' && frameH - maxGridY > 3) {
+      if (grid.type === 'square' && innerH - maxGridY > 3) {
         drawStrokeSet(() => {
-          ctx.moveTo(frameX, frameY + maxGridY);
-          ctx.lineTo(frameX + frameW, frameY + maxGridY);
+          ctx.moveTo(innerX, innerY + maxGridY);
+          ctx.lineTo(innerX + innerW, innerY + maxGridY);
         }, 0.85, true);
 
         // Subtle shading on remainder strip
         ctx.save();
         ctx.fillStyle = strokeColor === '#18181B' ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.16)';
-        ctx.fillRect(frameX, frameY + maxGridY, frameW, frameH - maxGridY);
+        ctx.fillRect(innerX, innerY + maxGridY, innerW, innerH - maxGridY);
         ctx.restore();
       }
 
@@ -390,14 +425,14 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         const phi = 0.6180339;
         const invPhi = 1 - phi;
         drawStrokeSet(() => {
-          ctx.moveTo(frameX + frameW * invPhi, frameY);
-          ctx.lineTo(frameX + frameW * invPhi, frameY + frameH);
-          ctx.moveTo(frameX + frameW * phi, frameY);
-          ctx.lineTo(frameX + frameW * phi, frameY + frameH);
-          ctx.moveTo(frameX, frameY + frameH * invPhi);
-          ctx.lineTo(frameX + frameW, frameY + frameH * invPhi);
-          ctx.moveTo(frameX, frameY + frameH * phi);
-          ctx.lineTo(frameX + frameW, frameY + frameH * phi);
+          ctx.moveTo(innerX + innerW * invPhi, innerY);
+          ctx.lineTo(innerX + innerW * invPhi, innerY + innerH);
+          ctx.moveTo(innerX + innerW * phi, innerY);
+          ctx.lineTo(innerX + innerW * phi, innerY + innerH);
+          ctx.moveTo(innerX, innerY + innerH * invPhi);
+          ctx.lineTo(innerX + innerW, innerY + innerH * invPhi);
+          ctx.moveTo(innerX, innerY + innerH * phi);
+          ctx.lineTo(innerX + innerW, innerY + innerH * phi);
         }, 0.72, true);
       }
 
@@ -412,32 +447,32 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
         const padTop = 4 / activeZoom;
         for (let c = 0; c < cols; c++) {
-          const cx = frameX + (c + 0.5) * stepX;
+          const cx = innerX + (c + 0.5) * stepX;
           const label = getColLabel(c);
           if (grid.dualContrast) {
             ctx.lineWidth = 2.5 / Math.max(1, activeZoom * 0.65);
             ctx.strokeStyle = strokeColor === '#18181B' ? 'rgba(255,255,255,0.85)' : 'rgba(0,0,0,0.78)';
-            ctx.strokeText(label, cx, frameY + padTop);
+            ctx.strokeText(label, cx, innerY + padTop);
           }
           ctx.fillStyle = strokeColor;
-          ctx.fillText(label, cx, frameY + padTop);
+          ctx.fillText(label, cx, innerY + padTop);
         }
 
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
         const padLeft = 5 / activeZoom;
-        const labelRows = grid.type === 'square' ? Math.ceil(frameH / stepY) : grid.dividedRows;
+        const labelRows = grid.type === 'square' ? Math.ceil(innerH / stepY) : grid.dividedRows;
         for (let r = 0; r < labelRows; r++) {
-          const cy = frameY + (r + 0.5) * stepY;
-          if (cy > frameY + frameH - fontSize * 0.5) break;
+          const cy = innerY + (r + 0.5) * stepY;
+          if (cy > innerY + innerH - fontSize * 0.5) break;
           const label = String(r + 1);
           if (grid.dualContrast) {
             ctx.lineWidth = 2.5 / Math.max(1, activeZoom * 0.65);
             ctx.strokeStyle = strokeColor === '#18181B' ? 'rgba(255,255,255,0.85)' : 'rgba(0,0,0,0.78)';
-            ctx.strokeText(label, frameX + padLeft, cy);
+            ctx.strokeText(label, innerX + padLeft, cy);
           }
           ctx.fillStyle = strokeColor;
-          ctx.fillText(label, frameX + padLeft, cy);
+          ctx.fillText(label, innerX + padLeft, cy);
         }
         ctx.restore();
       }
@@ -445,7 +480,22 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
     ctx.restore(); // end clip
 
-    // Frame Hairline Border + Crop Mode Corner Handles
+    // Inner Margin Border Stroke (visible whenever margin > 0, crisp frame around drawable area)
+    if (marginPx > 0.5) {
+      if (grid.type !== 'none') {
+        drawStrokeSet(() => {
+          ctx.rect(innerX, innerY, innerW, innerH);
+        }, 1);
+      } else {
+        ctx.save();
+        ctx.strokeStyle = isDarkTheme ? 'rgba(255, 255, 255, 0.55)' : 'rgba(24, 24, 27, 0.55)';
+        ctx.lineWidth = 1.25 / activeZoom;
+        ctx.strokeRect(innerX, innerY, innerW, innerH);
+        ctx.restore();
+      }
+    }
+
+    // Outer Paper Frame Hairline Border + Crop Mode Corner Handles
     ctx.save();
     ctx.strokeStyle =
       mode === 'crop'
@@ -545,13 +595,13 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       const dy = pos.y - prevPos.y;
 
       if (mode === 'crop') {
-        const { frameW, frameH } = getFrameGeometry();
+        const { innerW, innerH } = getFrameGeometry();
         const dirX = flip.horizontal ? -1 : 1;
         const dirY = flip.vertical ? -1 : 1;
         onCropChange({
           ...cropTransform,
-          offsetX: Math.max(-1.5, Math.min(1.5, cropTransform.offsetX + (dx * dirX) / frameW)),
-          offsetY: Math.max(-1.5, Math.min(1.5, cropTransform.offsetY + (dy * dirY) / frameH)),
+          offsetX: Math.max(-1.5, Math.min(1.5, cropTransform.offsetX + (dx * dirX) / innerW)),
+          offsetY: Math.max(-1.5, Math.min(1.5, cropTransform.offsetY + (dy * dirY) / innerH)),
         });
       } else if (mode === 'sketch' && !zoomPanLocked) {
         onViewChange({
@@ -571,12 +621,12 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         const midDy = mid.y - lastPinchMidRef.current.y;
 
         if (mode === 'crop') {
-          const { frameW, frameH } = getFrameGeometry();
+          const { innerW, innerH } = getFrameGeometry();
           const dirX = flip.horizontal ? -1 : 1;
           const dirY = flip.vertical ? -1 : 1;
           onCropChange({
-            offsetX: Math.max(-1.5, Math.min(1.5, cropTransform.offsetX + (midDx * dirX) / frameW)),
-            offsetY: Math.max(-1.5, Math.min(1.5, cropTransform.offsetY + (midDy * dirY) / frameH)),
+            offsetX: Math.max(-1.5, Math.min(1.5, cropTransform.offsetX + (midDx * dirX) / innerW)),
+            offsetY: Math.max(-1.5, Math.min(1.5, cropTransform.offsetY + (midDy * dirY) / innerH)),
             scale: Math.max(0.3, Math.min(6, cropTransform.scale * factor)),
           });
         } else if (mode === 'sketch' && !zoomPanLocked) {

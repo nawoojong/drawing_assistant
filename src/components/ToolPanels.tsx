@@ -27,7 +27,12 @@ import {
   ToolTab,
   Unit,
 } from '../types';
-import { computeSquareGridMetrics, formatDimension, toMm } from '../utils/gridMath';
+import {
+  computeSquareGridMetrics,
+  formatDimension,
+  getMaxMarginMm,
+  toMm,
+} from '../utils/gridMath';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface ToolPanelsProps {
@@ -88,9 +93,12 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
   onArOpacityChange,
 }) => {
   const [copiedHex, setCopiedHex] = useState<string | null>(null);
-  const [editingAxis, setEditingAxis] = useState<'w' | 'h' | null>(null);
+  const [editingAxis, setEditingAxis] = useState<'w' | 'h' | 'm' | null>(null);
   const [wDraft, setWDraft] = useState<string>(() => formatDimension(paper.widthMm, paper.unit));
   const [hDraft, setHDraft] = useState<string>(() => formatDimension(paper.heightMm, paper.unit));
+  const [mDraft, setMDraft] = useState<string>(() =>
+    formatDimension(grid.marginMm ?? 0, paper.unit),
+  );
 
   useEffect(() => {
     if (editingAxis !== 'w') {
@@ -99,13 +107,18 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
     if (editingAxis !== 'h') {
       setHDraft(formatDimension(paper.heightMm, paper.unit));
     }
-  }, [paper.widthMm, paper.heightMm, paper.unit, editingAxis]);
+    if (editingAxis !== 'm') {
+      setMDraft(formatDimension(grid.marginMm ?? 0, paper.unit));
+    }
+  }, [paper.widthMm, paper.heightMm, paper.unit, grid.marginMm, editingAxis]);
 
+  const maxMarginMm = getMaxMarginMm(paper.widthMm, paper.heightMm);
   const metrics = computeSquareGridMetrics(
     paper.widthMm,
     paper.heightMm,
     grid.squareCols,
     paper.unit,
+    grid.marginMm ?? 0,
   );
 
   const handleCopyHex = (hex: string) => {
@@ -188,6 +201,37 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
     else setHDraft(formatDimension(nextH, paper.unit));
   };
 
+  const handleMarginDraftChange = (rawValue: string) => {
+    const cleaned = rawValue.replace(/[^0-9.]/g, '');
+    const parts = cleaned.split('.');
+    const normalized = parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : cleaned;
+    setMDraft(normalized);
+
+    if (normalized === '') return;
+    const num = parseFloat(normalized);
+    if (!Number.isFinite(num) || num < 0) return;
+    const clampedMm = Math.max(0, Math.min(maxMarginMm, toMm(num, paper.unit)));
+    onGridChange({ ...grid, marginMm: Math.round(clampedMm * 10) / 10 });
+  };
+
+  const commitMarginDraft = () => {
+    setEditingAxis(null);
+    if (mDraft.trim() === '') {
+      onGridChange({ ...grid, marginMm: 0 });
+      setMDraft(formatDimension(0, paper.unit));
+      return;
+    }
+    const num = parseFloat(mDraft);
+    if (!Number.isFinite(num) || num < 0) {
+      setMDraft(formatDimension(metrics.effectiveMarginMm, paper.unit));
+      return;
+    }
+    const clampedMm = Math.max(0, Math.min(maxMarginMm, toMm(num, paper.unit)));
+    const roundedMm = Math.round(clampedMm * 10) / 10;
+    onGridChange({ ...grid, marginMm: roundedMm });
+    setMDraft(formatDimension(roundedMm, paper.unit));
+  };
+
   if (activeTab === 'crop') {
     const ratioPresets = PAPER_PRESETS.filter((p) => p.group === 'ratio');
     const paperPresets = PAPER_PRESETS.filter((p) => p.group === 'paper');
@@ -196,26 +240,35 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
     return (
       <div className="space-y-5 text-sm">
         {/* Real-time Grid Physical Readout */}
-        <div className="p-3.5 rounded-xl bg-zinc-100 dark:bg-[#141416] border border-zinc-200 dark:border-zinc-800 grid grid-cols-3 gap-3">
-          <div>
-            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">물리 규격</div>
-            <div className="mt-0.5 text-xs sm:text-sm font-semibold font-mono-tabular">
-              {formatDimension(paper.widthMm, paper.unit)} × {formatDimension(paper.heightMm, paper.unit)}{' '}
-              {paper.unit}
+        <div className="p-3.5 rounded-xl bg-zinc-100 dark:bg-[#141416] border border-zinc-200 dark:border-zinc-800 space-y-2">
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <div className="text-[11px] text-zinc-500 dark:text-zinc-400">물리 규격</div>
+              <div className="mt-0.5 text-xs sm:text-sm font-semibold font-mono-tabular">
+                {formatDimension(paper.widthMm, paper.unit)} × {formatDimension(paper.heightMm, paper.unit)}{' '}
+                {paper.unit}
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] text-zinc-500 dark:text-zinc-400">한 칸 크기 (S)</div>
+              <div className="mt-0.5 text-xs sm:text-sm font-semibold font-mono-tabular">
+                {metrics.cellSizeDisplay} {metrics.unitLabel}
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] text-zinc-500 dark:text-zinc-400">세로 칸 (Ny)</div>
+              <div className="mt-0.5 text-xs sm:text-sm font-semibold font-mono-tabular">
+                {metrics.exactRows.toFixed(1)} 칸
+              </div>
             </div>
           </div>
-          <div>
-            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">한 칸 크기 (S)</div>
-            <div className="mt-0.5 text-xs sm:text-sm font-semibold font-mono-tabular">
-              {metrics.cellSizeDisplay} {metrics.unitLabel}
+          {metrics.effectiveMarginMm > 0 && (
+            <div className="pt-1.5 border-t border-zinc-200/80 dark:border-zinc-800 text-[11px] text-zinc-500 dark:text-zinc-400 font-mono-tabular">
+              여백 {formatDimension(metrics.effectiveMarginMm, paper.unit)} {paper.unit} 적용 · 그림 영역{' '}
+              {formatDimension(metrics.innerWidthMm, paper.unit)} ×{' '}
+              {formatDimension(metrics.innerHeightMm, paper.unit)} {paper.unit}
             </div>
-          </div>
-          <div>
-            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">세로 칸 (Ny)</div>
-            <div className="mt-0.5 text-xs sm:text-sm font-semibold font-mono-tabular">
-              {metrics.exactRows.toFixed(1)} 칸
-            </div>
-          </div>
+          )}
         </div>
 
         {/* Orientation + Unit + Custom W/H */}
@@ -508,6 +561,82 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
             </div>
           </div>
         )}
+
+        {/* Paper Margin / Border Frame */}
+        <div className="space-y-3 p-3.5 rounded-xl bg-zinc-100 dark:bg-[#141416] border border-zinc-200 dark:border-zinc-800">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-medium">여백 · 테두리</div>
+              <div className="text-[11px] text-zinc-500 dark:text-zinc-400 font-mono-tabular">
+                {metrics.effectiveMarginMm > 0
+                  ? `내부 영역 ${formatDimension(metrics.innerWidthMm, paper.unit)}×${formatDimension(metrics.innerHeightMm, paper.unit)} ${paper.unit}`
+                  : '마스킹 테이프·여백 없음'}
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                inputMode="decimal"
+                aria-label={`여백 크기 (${paper.unit})`}
+                value={mDraft}
+                onFocus={(e) => {
+                  setEditingAxis('m');
+                  const el = e.currentTarget;
+                  requestAnimationFrame(() => el.select());
+                }}
+                onChange={(e) => handleMarginDraftChange(e.target.value)}
+                onBlur={commitMarginDraft}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                }}
+                className="w-16 min-h-[34px] px-2 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-xs text-right font-mono-tabular focus:outline-none focus:ring-2 focus:ring-zinc-400"
+              />
+              <span className="text-xs text-zinc-500 dark:text-zinc-400 font-mono-tabular w-6">
+                {paper.unit}
+              </span>
+            </div>
+          </div>
+
+          <input
+            type="range"
+            min={0}
+            max={maxMarginMm}
+            step={paper.unit === 'inch' ? 1.27 : 1}
+            value={Math.min(maxMarginMm, metrics.effectiveMarginMm)}
+            onChange={(e) => {
+              const val = Math.round(Number(e.target.value) * 10) / 10;
+              onGridChange({ ...grid, marginMm: val });
+            }}
+            className="w-full studio-slider"
+          />
+
+          <div className="grid grid-cols-5 gap-1.5">
+            {(paper.unit === 'inch' ? [0, 0.25, 0.5, 0.75, 1] : [0, 5, 10, 15, 20]).map(
+              (presetVal) => {
+                const presetMm = toMm(presetVal, paper.unit);
+                const disabled = presetMm > maxMarginMm;
+                const isSelected = Math.abs(metrics.effectiveMarginMm - presetMm) < 0.35;
+                return (
+                  <button
+                    key={presetVal}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() =>
+                      onGridChange({ ...grid, marginMm: Math.round(presetMm * 10) / 10 })
+                    }
+                    className={`min-h-[32px] rounded-md border text-[11px] font-mono-tabular transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                      isSelected
+                        ? 'bg-zinc-900 text-zinc-50 border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950 dark:border-zinc-100'
+                        : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300'
+                    }`}
+                  >
+                    {presetVal === 0 ? '없음' : `${presetVal}${paper.unit === 'inch' ? '"' : ''}`}
+                  </button>
+                );
+              },
+            )}
+          </div>
+        </div>
 
         {/* Sub-guides & Toggles */}
         <div className="grid grid-cols-2 gap-2">

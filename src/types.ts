@@ -38,6 +38,7 @@ export interface GridSettings {
   squareCols: number; // Nx for square grid (2..24)
   dividedCols: number; // N for divided grid
   dividedRows: number; // M for divided grid
+  marginMm: number; // Uniform outer margin around grid in mm (0 = no border)
   showDiagonals: boolean;
   showGoldenRatio: boolean;
   showCoordinates: boolean;
