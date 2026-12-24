@@ -88,6 +88,33 @@ export const App: React.FC = () => {
     }
   }, [theme]);
 
+  // Detect iPad standalone PWA mode to clear iPadOS window controls (close/minimize/expand)
+  useEffect(() => {
+    const root = document.documentElement;
+    const ua = navigator.userAgent;
+    const isIPad =
+      /iPad/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+    const mqStandalone = window.matchMedia('(display-mode: standalone)');
+    const mqFullscreen = window.matchMedia('(display-mode: fullscreen)');
+
+    const syncClass = () => {
+      const isStandalone =
+        mqStandalone.matches ||
+        mqFullscreen.matches ||
+        (navigator as Navigator & { standalone?: boolean }).standalone === true;
+      root.classList.toggle('standalone-ipad', isIPad && isStandalone);
+    };
+
+    syncClass();
+    mqStandalone.addEventListener?.('change', syncClass);
+    mqFullscreen.addEventListener?.('change', syncClass);
+    return () => {
+      mqStandalone.removeEventListener?.('change', syncClass);
+      mqFullscreen.removeEventListener?.('change', syncClass);
+      root.classList.remove('standalone-ipad');
+    };
+  }, []);
+
   // Persist workspace preferences
   useEffect(() => {
     savePreferences({
@@ -381,7 +408,7 @@ export const App: React.FC = () => {
       Math.abs(viewTransform.panY) > 4);
 
   return (
-    <div className="h-[100dvh] w-screen overflow-hidden flex flex-col bg-[#F5F5F7] dark:bg-[#141416] text-[#18181B] dark:text-[#F5F5F7]">
+    <div className="h-[100dvh] w-full overflow-hidden flex flex-col bg-[#F5F5F7] dark:bg-[#141416] text-[#18181B] dark:text-[#F5F5F7]">
       {/* Top Quick Action Bar */}
       {showChrome && (
         <TopActionBar
@@ -458,7 +485,7 @@ export const App: React.FC = () => {
               type="button"
               onClick={() => setUiHidden(false)}
               title="툴바 다시 보기"
-              className="fixed top-4 right-4 z-40 min-w-[44px] min-h-[44px] px-3 rounded-full bg-zinc-900/75 text-zinc-100 border border-white/15 backdrop-blur-md shadow-lg flex items-center gap-1.5 text-xs font-medium hover:bg-zinc-900 transition-colors cursor-pointer"
+              className="clean-view-restore fixed z-40 min-w-[44px] min-h-[44px] px-3 rounded-full bg-zinc-900/75 text-zinc-100 border border-white/15 backdrop-blur-md shadow-lg flex items-center gap-1.5 text-xs font-medium hover:bg-zinc-900 transition-colors cursor-pointer"
             >
               <EyeOff className="w-4 h-4" />
               <span>UI 보기</span>

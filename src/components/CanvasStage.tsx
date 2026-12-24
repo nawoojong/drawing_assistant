@@ -74,7 +74,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [size, setSize] = useState<{ w: number; h: number }>({ w: 800, h: 600 });
+  const [size, setSize] = useState<{ w: number; h: number; dpr: number }>({
+    w: 800,
+    h: 600,
+    dpr: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2.5) : 1,
+  });
   const [loupe, setLoupe] = useState<LoupeState | null>(null);
 
   useEffect(() => {
@@ -92,20 +96,46 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const lastPinchDistRef = useRef<number | null>(null);
   const lastPinchMidRef = useRef<PointerPos | null>(null);
 
-  // Measure container cleanly
+  // Measure container cleanly and keep DPR synced across iPad fullscreen/window transitions
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const cr = entry.contentRect;
-        if (cr.width > 0 && cr.height > 0) {
-          setSize({ w: cr.width, h: cr.height });
-        }
+
+    let settleTimer: number | null = null;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      if (rect.width > 0 && rect.height > 0) {
+        setSize((prev) =>
+          Math.abs(prev.w - rect.width) < 0.25 &&
+          Math.abs(prev.h - rect.height) < 0.25 &&
+          prev.dpr === dpr
+            ? prev
+            : { w: rect.width, h: rect.height, dpr },
+        );
       }
-    });
+    };
+
+    const scheduleMeasure = () => {
+      measure();
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(measure, 150);
+    };
+
+    measure();
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
-    return () => ro.disconnect();
+    window.addEventListener('resize', scheduleMeasure);
+    window.addEventListener('orientationchange', scheduleMeasure);
+    window.visualViewport?.addEventListener('resize', scheduleMeasure);
+
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', scheduleMeasure);
+      window.removeEventListener('orientationchange', scheduleMeasure);
+      window.visualViewport?.removeEventListener('resize', scheduleMeasure);
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+    };
   }, []);
 
   // Compute paper crop frame geometry and drawable inner area (accounting for grid margin)
@@ -232,7 +262,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = size.dpr;
     const targetW = Math.round(size.w * dpr);
     const targetH = Math.round(size.h * dpr);
     if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -243,6 +273,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
     // Clear stage background
     ctx.clearRect(0, 0, size.w, size.h);

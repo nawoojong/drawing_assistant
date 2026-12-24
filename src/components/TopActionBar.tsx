@@ -37,8 +37,9 @@ export const TopActionBar: React.FC<TopActionBarProps> = ({
   onHideUI,
 }) => {
   return (
-    <header className="relative z-30 h-13 px-2 sm:px-4 flex items-center justify-between gap-1 sm:gap-2 bg-white/90 dark:bg-[#1C1C20]/90 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-800/90 pt-safe shrink-0 overflow-hidden">
-      {/* Left: New Image trigger + Zoom readout on wider screens */}
+    <header className="app-header relative z-30 shrink-0 bg-white/90 dark:bg-[#1C1C20]/90 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-800/90">
+      <div className="min-h-[52px] py-1.5 flex items-center justify-between gap-1 sm:gap-2">
+        {/* Left: New Image trigger + Zoom readout on wider screens */}
       <div className="flex items-center gap-1.5 shrink-0">
         <button
           type="button"
@@ -150,6 +151,7 @@ export const TopActionBar: React.FC<TopActionBarProps> = ({
         >
           <Eye className="w-4 h-4" />
         </button>
+      </div>
       </div>
     </header>
   );

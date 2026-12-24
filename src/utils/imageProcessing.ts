@@ -8,7 +8,8 @@ export interface DownsampledImage {
   dataUrl: string;
 }
 
-const MAX_EDGE = 2048;
+const MAX_EDGE = 2880;
+const MAX_FILTER_EDGE = 2048;
 
 export async function loadAndDownsampleFromSrc(src: string): Promise<DownsampledImage> {
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -40,9 +41,9 @@ export async function loadAndDownsampleFromSrc(src: string): Promise<Downsampled
 
   let dataUrl = src;
   if (!src.startsWith('data:') && ratio < 1) {
-    dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    dataUrl = canvas.toDataURL('image/jpeg', 0.92);
   } else if (src.startsWith('blob:') || src.startsWith('data:')) {
-    dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    dataUrl = canvas.toDataURL('image/jpeg', 0.92);
   }
 
   return { canvas, width: targetW, height: targetH, dataUrl };
@@ -52,7 +53,7 @@ export async function loadAndDownsampleFile(file: File): Promise<DownsampledImag
   const objectUrl = URL.createObjectURL(file);
   try {
     const result = await loadAndDownsampleFromSrc(objectUrl);
-    const dataUrl = result.canvas.toDataURL('image/jpeg', 0.9);
+    const dataUrl = result.canvas.toDataURL('image/jpeg', 0.92);
     return { ...result, dataUrl };
   } finally {
     URL.revokeObjectURL(objectUrl);
@@ -171,8 +172,16 @@ export function computeFilteredCanvas(
   >,
 ): HTMLCanvasElement {
   const { grayscale, posterizeLevels, thresholdBias, blurRadius, limitedPalette } = analysis;
-  const w = sourceCanvas.width;
-  const h = sourceCanvas.height;
+
+  // Return original high-res canvas directly when no filters are active (sharpest + zero extra memory)
+  if (!grayscale && posterizeLevels === 0 && blurRadius <= 0 && limitedPalette === 'none') {
+    return sourceCanvas;
+  }
+
+  const longest = Math.max(sourceCanvas.width, sourceCanvas.height);
+  const filterRatio = longest > MAX_FILTER_EDGE ? MAX_FILTER_EDGE / longest : 1;
+  const w = Math.max(1, Math.round(sourceCanvas.width * filterRatio));
+  const h = Math.max(1, Math.round(sourceCanvas.height * filterRatio));
 
   const outCanvas = document.createElement('canvas');
   outCanvas.width = w;
@@ -180,11 +189,9 @@ export function computeFilteredCanvas(
   const outCtx = outCanvas.getContext('2d', { willReadFrequently: true });
   if (!outCtx) return sourceCanvas;
 
-  outCtx.drawImage(sourceCanvas, 0, 0);
-
-  if (!grayscale && posterizeLevels === 0 && blurRadius <= 0 && limitedPalette === 'none') {
-    return outCanvas;
-  }
+  outCtx.imageSmoothingEnabled = true;
+  outCtx.imageSmoothingQuality = 'high';
+  outCtx.drawImage(sourceCanvas, 0, 0, w, h);
 
   const imgData = outCtx.getImageData(0, 0, w, h);
   const data = imgData.data;

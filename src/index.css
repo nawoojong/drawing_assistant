@@ -72,6 +72,33 @@ input[type='range'].studio-slider::-moz-range-thumb {
   padding-top: env(safe-area-inset-top, 0px);
 }
 
+.app-header {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: max(env(safe-area-inset-left, 0px), 0.5rem);
+  padding-right: max(env(safe-area-inset-right, 0px), 0.5rem);
+}
+
+@media (min-width: 640px) {
+  .app-header {
+    padding-left: max(env(safe-area-inset-left, 0px), 1rem);
+    padding-right: max(env(safe-area-inset-right, 0px), 1rem);
+  }
+}
+
+/* iPadOS 26 windowed PWA traffic-light controls (close/minimize/expand) & multitasking bar */
+html.standalone-ipad .app-header {
+  padding-top: max(env(safe-area-inset-top, 0px), env(titlebar-area-height, 0px), 44px);
+}
+
+.clean-view-restore {
+  top: max(env(safe-area-inset-top, 0px), 1rem);
+  right: max(env(safe-area-inset-right, 0px), 1rem);
+}
+
+html.standalone-ipad .clean-view-restore {
+  top: max(env(safe-area-inset-top, 0px), env(titlebar-area-height, 0px), 48px);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
