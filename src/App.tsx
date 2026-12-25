@@ -443,6 +443,8 @@ export const App: React.FC = () => {
             sampleSize={analysis.sampleSize}
             lightboxMode={lightboxMode}
             lightboxWhiteBackdrop={lightboxWhiteBackdrop}
+            uiHidden={uiHidden}
+            sheetOpen={sheetOpen}
             arCameraActive={arCameraActive}
             arOpacity={arOpacity}
             arStream={arStream}

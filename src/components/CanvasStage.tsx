@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import { GRID_COLOR_MAP } from '../constants/presets';
 import {
   CropTransform,
@@ -27,6 +27,8 @@ interface CanvasStageProps {
   sampleSize: SampleRadius;
   lightboxMode: boolean;
   lightboxWhiteBackdrop: boolean;
+  uiHidden?: boolean;
+  sheetOpen?: boolean;
   arCameraActive: boolean;
   arOpacity: number;
   arStream: MediaStream | null;
@@ -63,6 +65,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   sampleSize,
   lightboxMode,
   lightboxWhiteBackdrop,
+  uiHidden = false,
+  sheetOpen = false,
   arCameraActive,
   arOpacity,
   arStream,
@@ -96,34 +100,36 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const lastPinchDistRef = useRef<number | null>(null);
   const lastPinchMidRef = useRef<PointerPos | null>(null);
 
+  const measureContainer = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    if (rect.width > 0 && rect.height > 0) {
+      setSize((prev) =>
+        Math.abs(prev.w - rect.width) < 0.25 &&
+        Math.abs(prev.h - rect.height) < 0.25 &&
+        prev.dpr === dpr
+          ? prev
+          : { w: rect.width, h: rect.height, dpr },
+      );
+    }
+  }, []);
+
   // Measure container cleanly and keep DPR synced across iPad fullscreen/window transitions
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
     let settleTimer: number | null = null;
-    const measure = () => {
-      const rect = el.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-      if (rect.width > 0 && rect.height > 0) {
-        setSize((prev) =>
-          Math.abs(prev.w - rect.width) < 0.25 &&
-          Math.abs(prev.h - rect.height) < 0.25 &&
-          prev.dpr === dpr
-            ? prev
-            : { w: rect.width, h: rect.height, dpr },
-        );
-      }
-    };
-
     const scheduleMeasure = () => {
-      measure();
+      measureContainer();
       if (settleTimer !== null) window.clearTimeout(settleTimer);
-      settleTimer = window.setTimeout(measure, 150);
+      settleTimer = window.setTimeout(measureContainer, 150);
     };
 
-    measure();
-    const ro = new ResizeObserver(measure);
+    measureContainer();
+    const ro = new ResizeObserver(measureContainer);
     ro.observe(el);
     window.addEventListener('resize', scheduleMeasure);
     window.addEventListener('orientationchange', scheduleMeasure);
@@ -136,34 +142,50 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       window.visualViewport?.removeEventListener('resize', scheduleMeasure);
       if (settleTimer !== null) window.clearTimeout(settleTimer);
     };
-  }, []);
+  }, [measureContainer]);
+
+  // Synchronously re-measure whenever chrome (top bar, sidebar, bottom sheet, lightbox) toggles
+  useLayoutEffect(() => {
+    measureContainer();
+    const rafId = window.requestAnimationFrame(measureContainer);
+    const settleId = window.setTimeout(measureContainer, 120);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(settleId);
+    };
+  }, [uiHidden, sheetOpen, lightboxMode, measureContainer]);
 
   // Compute paper crop frame geometry and drawable inner area (accounting for grid margin)
-  const getFrameGeometry = useCallback(() => {
-    const paperRatio = Math.max(0.1, paper.widthMm / Math.max(1, paper.heightMm));
-    const pad = size.w < 640 ? 28 : 56;
-    const availW = Math.max(120, size.w - pad);
-    const availH = Math.max(120, size.h - pad);
+  const getFrameGeometry = useCallback(
+    (viewportW?: number, viewportH?: number) => {
+      const vw = viewportW && viewportW > 0 ? viewportW : size.w;
+      const vh = viewportH && viewportH > 0 ? viewportH : size.h;
+      const paperRatio = Math.max(0.1, paper.widthMm / Math.max(1, paper.heightMm));
+      const pad = vw < 640 ? 28 : 56;
+      const availW = Math.max(120, vw - pad);
+      const availH = Math.max(120, vh - pad);
 
-    let frameW = availW;
-    let frameH = frameW / paperRatio;
-    if (frameH > availH) {
-      frameH = availH;
-      frameW = frameH * paperRatio;
-    }
+      let frameW = availW;
+      let frameH = frameW / paperRatio;
+      if (frameH > availH) {
+        frameH = availH;
+        frameW = frameH * paperRatio;
+      }
 
-    const frameX = (size.w - frameW) / 2;
-    const frameY = (size.h - frameH) / 2;
+      const frameX = (vw - frameW) / 2;
+      const frameY = (vh - frameH) / 2;
 
-    const effMarginMm = getEffectiveMarginMm(paper.widthMm, paper.heightMm, grid.marginMm ?? 0);
-    const marginPx = (effMarginMm / Math.max(1, paper.widthMm)) * frameW;
-    const innerX = frameX + marginPx;
-    const innerY = frameY + marginPx;
-    const innerW = Math.max(10, frameW - 2 * marginPx);
-    const innerH = Math.max(10, frameH - 2 * marginPx);
+      const effMarginMm = getEffectiveMarginMm(paper.widthMm, paper.heightMm, grid.marginMm ?? 0);
+      const marginPx = (effMarginMm / Math.max(1, paper.widthMm)) * frameW;
+      const innerX = frameX + marginPx;
+      const innerY = frameY + marginPx;
+      const innerW = Math.max(10, frameW - 2 * marginPx);
+      const innerH = Math.max(10, frameH - 2 * marginPx);
 
-    return { frameX, frameY, frameW, frameH, innerX, innerY, innerW, innerH, marginPx };
-  }, [paper.widthMm, paper.heightMm, grid.marginMm, size.w, size.h]);
+      return { frameX, frameY, frameW, frameH, innerX, innerY, innerW, innerH, marginPx };
+    },
+    [paper.widthMm, paper.heightMm, grid.marginMm, size.w, size.h],
+  );
 
   // Compute image placement inside the unzoomed frame
   const getImageBaseRect = useCallback(
@@ -258,13 +280,17 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     ],
   );
 
-  // Main render loop
-  useEffect(() => {
+  // Main render loop (useLayoutEffect ensures buffer matches CSS box before browser paint)
+  useLayoutEffect(() => {
     const canvas = canvasRef.current;
+    const el = containerRef.current;
     if (!canvas) return;
-    const dpr = size.dpr;
-    const targetW = Math.round(size.w * dpr);
-    const targetH = Math.round(size.h * dpr);
+    const liveRect = el?.getBoundingClientRect();
+    const liveW = liveRect && liveRect.width > 0 ? liveRect.width : size.w;
+    const liveH = liveRect && liveRect.height > 0 ? liveRect.height : size.h;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const targetW = Math.max(1, Math.round(liveW * dpr));
+    const targetH = Math.max(1, Math.round(liveH * dpr));
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
@@ -272,20 +298,21 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // Match exact buffer-to-CSS ratio so non-integer DPR rounding never stretches the image
+    ctx.setTransform(targetW / liveW, 0, 0, targetH / liveH, 0, 0);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
 
     // Clear stage background
-    ctx.clearRect(0, 0, size.w, size.h);
+    ctx.clearRect(0, 0, liveW, liveH);
     if (lightboxMode && lightboxWhiteBackdrop) {
       ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, size.w, size.h);
+      ctx.fillRect(0, 0, liveW, liveH);
     }
 
     const activeImg = filteredCanvas ?? sourceCanvas;
     const { frameX, frameY, frameW, frameH, innerX, innerY, innerW, innerH, marginPx } =
-      getFrameGeometry();
+      getFrameGeometry(liveW, liveH);
 
     const activeZoom = mode === 'sketch' ? viewTransform.zoom : 1;
     const activePanX = mode === 'sketch' ? viewTransform.panX : 0;
@@ -293,9 +320,9 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
     ctx.save();
     // Apply viewport zoom & pan in sketch mode
-    ctx.translate(size.w / 2 + activePanX, size.h / 2 + activePanY);
+    ctx.translate(liveW / 2 + activePanX, liveH / 2 + activePanY);
     ctx.scale(activeZoom, activeZoom);
-    ctx.translate(-size.w / 2, -size.h / 2);
+    ctx.translate(-liveW / 2, -liveH / 2);
 
     // In Crop mode, draw dimmed full image outside crop frame so user sees framing context
     if (activeImg && mode === 'crop') {
@@ -576,6 +603,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     viewTransform,
     lightboxMode,
     lightboxWhiteBackdrop,
+    uiHidden,
+    sheetOpen,
     arCameraActive,
     arOpacity,
     isDarkTheme,
@@ -768,7 +797,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         onWheel={handleWheel}
-        className={`relative z-10 w-full h-full block touch-none ${
+        className={`absolute inset-0 z-10 w-full h-full block touch-none ${
           eyedropperActive
             ? 'cursor-crosshair'
             : mode === 'crop'
