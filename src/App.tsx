@@ -26,6 +26,7 @@ import {
   computeFilteredCanvas,
   loadAndDownsampleFile,
   loadAndDownsampleFromSrc,
+  MAX_PREVIEW_EDGE,
 } from './utils/imageProcessing';
 import {
   loadCustomImageDataUrl,
@@ -62,6 +63,7 @@ export const App: React.FC = () => {
   const [zoomPanLocked, setZoomPanLocked] = useState<boolean>(false);
   const [uiHidden, setUiHidden] = useState<boolean>(false);
   const [imagePickerOpen, setImagePickerOpen] = useState<boolean>(false);
+  const [isFilterDragging, setIsFilterDragging] = useState<boolean>(false);
 
   const [lightboxMode, setLightboxMode] = useState<boolean>(false);
   const [lightboxWhiteBackdrop, setLightboxWhiteBackdrop] = useState<boolean>(true);
@@ -115,26 +117,49 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Persist workspace preferences
+  // Ensure dragging mode always settles back to full resolution even if pointer leaves slider
   useEffect(() => {
-    savePreferences({
-      theme,
-      paper,
-      grid,
-      analysis: {
-        grayscale: analysis.grayscale,
-        posterizeLevels: analysis.posterizeLevels,
-        thresholdBias: analysis.thresholdBias,
-        blurRadius: analysis.blurRadius,
-        sampleSize: analysis.sampleSize,
-        limitedPalette: analysis.limitedPalette,
-      },
-      flip,
-      cropTransform,
-      viewTransform,
-      activeSampleId,
-      savedSwatches,
-    });
+    if (!isFilterDragging) return;
+    const settle = () => setIsFilterDragging(false);
+    window.addEventListener('pointerup', settle);
+    window.addEventListener('pointercancel', settle);
+    window.addEventListener('touchend', settle);
+    window.addEventListener('touchcancel', settle);
+    window.addEventListener('blur', settle);
+    return () => {
+      window.removeEventListener('pointerup', settle);
+      window.removeEventListener('pointercancel', settle);
+      window.removeEventListener('touchend', settle);
+      window.removeEventListener('touchcancel', settle);
+      window.removeEventListener('blur', settle);
+    };
+  }, [isFilterDragging]);
+
+  // Persist workspace preferences (debounced so dragging sliders never stalls)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      savePreferences({
+        theme,
+        paper,
+        grid,
+        analysis: {
+          grayscale: analysis.grayscale,
+          posterizeLevels: analysis.posterizeLevels,
+          thresholdBias: analysis.thresholdBias,
+          blurRadius: analysis.blurRadius,
+          sampleSize: analysis.sampleSize,
+          limitedPalette: analysis.limitedPalette,
+          randomChallenge: analysis.randomChallenge,
+          watercolor: analysis.watercolor,
+        },
+        flip,
+        cropTransform,
+        viewTransform,
+        activeSampleId,
+        savedSwatches,
+      });
+    }, 200);
+    return () => window.clearTimeout(timer);
   }, [
     theme,
     paper,
@@ -145,6 +170,8 @@ export const App: React.FC = () => {
     analysis.blurRadius,
     analysis.sampleSize,
     analysis.limitedPalette,
+    analysis.randomChallenge,
+    analysis.watercolor,
     flip,
     cropTransform,
     viewTransform,
@@ -192,16 +219,22 @@ export const App: React.FC = () => {
     };
   }, [initialPrefs.activeSampleId]);
 
-  // Cached offscreen filter pipeline
+  // Cached offscreen filter pipeline (fast 640px preview while dragging sliders, full 2048px on release)
   const filteredCanvas = useMemo(() => {
     if (!sourceCanvas) return null;
-    return computeFilteredCanvas(sourceCanvas, {
-      grayscale: analysis.grayscale,
-      posterizeLevels: analysis.posterizeLevels,
-      thresholdBias: analysis.thresholdBias,
-      blurRadius: analysis.blurRadius,
-      limitedPalette: analysis.limitedPalette,
-    });
+    return computeFilteredCanvas(
+      sourceCanvas,
+      {
+        grayscale: analysis.grayscale,
+        posterizeLevels: analysis.posterizeLevels,
+        thresholdBias: analysis.thresholdBias,
+        blurRadius: analysis.blurRadius,
+        limitedPalette: analysis.limitedPalette,
+        randomChallenge: analysis.randomChallenge,
+        watercolor: analysis.watercolor,
+      },
+      isFilterDragging ? MAX_PREVIEW_EDGE : undefined,
+    );
   }, [
     sourceCanvas,
     analysis.grayscale,
@@ -209,6 +242,9 @@ export const App: React.FC = () => {
     analysis.thresholdBias,
     analysis.blurRadius,
     analysis.limitedPalette,
+    analysis.randomChallenge,
+    analysis.watercolor,
+    isFilterDragging,
   ]);
 
   // AR Camera stream lifecycle
@@ -552,6 +588,7 @@ export const App: React.FC = () => {
                 onToggleLightboxWhite={() => setLightboxWhiteBackdrop((b) => !b)}
                 onToggleArCamera={handleToggleArCamera}
                 onArOpacityChange={setArOpacity}
+                onFilterDragChange={setIsFilterDragging}
               />
             </div>
           </aside>
@@ -602,6 +639,7 @@ export const App: React.FC = () => {
               onToggleLightboxWhite={() => setLightboxWhiteBackdrop((b) => !b)}
               onToggleArCamera={handleToggleArCamera}
               onArOpacityChange={setArOpacity}
+              onFilterDragChange={setIsFilterDragging}
             />
           </div>
         </div>

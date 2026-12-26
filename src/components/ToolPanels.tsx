@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Minus,
   Pipette,
@@ -13,8 +15,18 @@ import {
   Lightbulb,
   ShieldCheck,
   Camera,
+  Shuffle,
 } from 'lucide-react';
-import { GRID_COLOR_MAP, LIMITED_PALETTES, PAPER_PRESETS } from '../constants/presets';
+import {
+  GRID_COLOR_MAP,
+  LIMITED_PALETTES,
+  LINER_BLACK_PIGMENT,
+  PAPER_PRESETS,
+  PAPER_WHITE_PIGMENT,
+  SQUINT_PRESETS,
+  WATERCOLOR_TONE_PRESETS,
+  drawRandomThreeColorChallenge,
+} from '../constants/presets';
 import {
   AnalysisSettings,
   GridColorPreset,
@@ -26,6 +38,7 @@ import {
   SampleRadius,
   ToolTab,
   Unit,
+  WatercolorTonePresetId,
 } from '../types';
 import {
   computeSquareGridMetrics,
@@ -62,6 +75,7 @@ interface ToolPanelsProps {
   onToggleLightboxWhite: () => void;
   onToggleArCamera: () => void;
   onArOpacityChange: (opacity: number) => void;
+  onFilterDragChange?: (dragging: boolean) => void;
 }
 
 export const ToolPanels: React.FC<ToolPanelsProps> = ({
@@ -91,8 +105,10 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
   onToggleLightboxWhite,
   onToggleArCamera,
   onArOpacityChange,
+  onFilterDragChange,
 }) => {
   const [copiedHex, setCopiedHex] = useState<string | null>(null);
+  const [wcDetailsOpen, setWcDetailsOpen] = useState<boolean>(false);
   const [editingAxis, setEditingAxis] = useState<'w' | 'h' | 'm' | null>(null);
   const [wDraft, setWDraft] = useState<string>(() => formatDimension(paper.widthMm, paper.unit));
   const [hDraft, setHDraft] = useState<string>(() => formatDimension(paper.heightMm, paper.unit));
@@ -769,6 +785,17 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
       { value: 7, label: '7단계' },
     ];
 
+    const dragProps = {
+      onPointerDown: () => onFilterDragChange?.(true),
+      onPointerUp: () => onFilterDragChange?.(false),
+      onPointerCancel: () => onFilterDragChange?.(false),
+      onTouchStart: () => onFilterDragChange?.(true),
+      onTouchEnd: () => onFilterDragChange?.(false),
+      onBlur: () => onFilterDragChange?.(false),
+    };
+
+    const squintPct = Math.round((analysis.blurRadius / 24) * 100);
+
     return (
       <div className="space-y-5 text-sm">
         {/* Grayscale & Notan Value */}
@@ -850,6 +877,7 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
                 max={40}
                 step={2}
                 value={analysis.thresholdBias}
+                {...dragProps}
                 onChange={(e) =>
                   onAnalysisChange({ ...analysis, thresholdBias: Number(e.target.value) })
                 }
@@ -858,11 +886,32 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
             </div>
           )}
 
-          {/* Squint Blur */}
-          <div>
-            <div className="flex justify-between text-xs mb-1">
-              <span className="font-medium">스퀸트 모드 (블러로 큰 덩어리 파악)</span>
-              <span className="font-mono-tabular">{analysis.blurRadius}px</span>
+          {/* Squint Mode (Percentage + Quick Presets) */}
+          <div className="space-y-1.5">
+            <div className="flex justify-between text-xs">
+              <span className="font-medium">스퀸트 모드 (실눈 뜨기)</span>
+              <span className="font-mono-tabular">{squintPct}%</span>
+            </div>
+            <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-[#141416] border border-zinc-200 dark:border-zinc-800">
+              {SQUINT_PRESETS.map((preset) => {
+                const isSelected = analysis.blurRadius === preset.blurRadius;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() =>
+                      onAnalysisChange({ ...analysis, blurRadius: preset.blurRadius })
+                    }
+                    className={`min-h-[32px] px-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      isSelected
+                        ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50 shadow-xs'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
             </div>
             <input
               type="range"
@@ -870,12 +919,265 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
               max={24}
               step={1}
               value={analysis.blurRadius}
+              aria-label="스퀸트 강도"
+              {...dragProps}
               onChange={(e) =>
                 onAnalysisChange({ ...analysis, blurRadius: Number(e.target.value) })
               }
               className="w-full studio-slider"
             />
           </div>
+
+          {/* Watercolor Tone Curve */}
+          {(() => {
+            const { toneCurve } = analysis.watercolor;
+            const curvePts: string[] = [];
+            for (let i = 0; i <= 20; i++) {
+              const xNorm = i / 20;
+              let yNorm = xNorm;
+              if (toneCurve.enabled) {
+                const lift = Math.max(0, Math.min(0.25, toneCurve.blackLift));
+                const gamma = Math.max(1, Math.min(1.6, toneCurve.gamma));
+                const clip = Math.max(0.8, Math.min(1, toneCurve.whiteClip));
+                const iLift = lift + xNorm * (1 - lift);
+                const iGamma = Math.pow(iLift, 1 / gamma);
+                yNorm = Math.min(1, iGamma / clip);
+              }
+              const sx = (xNorm * 64).toFixed(1);
+              const sy = (40 - yNorm * 40).toFixed(1);
+              curvePts.push(`${i === 0 ? 'M' : 'L'}${sx},${sy}`);
+            }
+            const curvePath = curvePts.join(' ');
+            const toneMatchingPreset = WATERCOLOR_TONE_PRESETS.find((p) => {
+              if (!toneCurve.enabled) return p.id === 'none';
+              return (
+                p.id !== 'none' &&
+                Math.abs(p.blackLift - toneCurve.blackLift) < 0.005 &&
+                Math.abs(p.gamma - toneCurve.gamma) < 0.005 &&
+                Math.abs(p.whiteClip - toneCurve.whiteClip) < 0.005
+              );
+            });
+            const activeTonePresetId: WatercolorTonePresetId | 'custom' =
+              toneMatchingPreset?.id ?? (toneCurve.enabled ? 'custom' : 'none');
+
+            const handleSelectTonePreset = (presetId: WatercolorTonePresetId) => {
+              const def = WATERCOLOR_TONE_PRESETS.find((p) => p.id === presetId);
+              if (!def) return;
+              if (presetId === 'none') {
+                onAnalysisChange({
+                  ...analysis,
+                  watercolor: {
+                    ...analysis.watercolor,
+                    toneCurve: {
+                      ...toneCurve,
+                      enabled: false,
+                      presetId: 'none',
+                    },
+                  },
+                });
+              } else {
+                onAnalysisChange({
+                  ...analysis,
+                  watercolor: {
+                    ...analysis.watercolor,
+                    toneCurve: {
+                      enabled: true,
+                      presetId,
+                      blackLift: def.blackLift,
+                      gamma: def.gamma,
+                      whiteClip: def.whiteClip,
+                    },
+                  },
+                });
+              }
+            };
+
+            return (
+              <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2.5">
+                {/* Tone Curve */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium">수채화 톤 커브</div>
+                      <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                        암부 리프트 · 투명 감마 · 종이 여백 정리
+                      </div>
+                    </div>
+                    <svg
+                      width="64"
+                      height="40"
+                      viewBox="0 0 64 40"
+                      className="shrink-0 rounded-md bg-zinc-100 dark:bg-[#141416] border border-zinc-200 dark:border-zinc-800"
+                      aria-hidden="true"
+                    >
+                      <line
+                        x1="0"
+                        y1="40"
+                        x2="64"
+                        y2="0"
+                        className="stroke-zinc-300 dark:stroke-zinc-700"
+                        strokeWidth="1"
+                        strokeDasharray="2 2"
+                      />
+                      <path
+                        d={curvePath}
+                        fill="none"
+                        className="stroke-zinc-900 dark:stroke-zinc-100"
+                        strokeWidth="1.75"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-[#141416] border border-zinc-200 dark:border-zinc-800">
+                    {WATERCOLOR_TONE_PRESETS.map((preset) => {
+                      const isSelected = activeTonePresetId === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => handleSelectTonePreset(preset.id)}
+                          className={`min-h-[34px] px-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                            isSelected
+                              ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50 shadow-xs'
+                              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Collapsible Fine Sliders */}
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setWcDetailsOpen((prev) => !prev)}
+                    aria-expanded={wcDetailsOpen}
+                    className="w-full min-h-[34px] px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#141416] hover:border-zinc-400 dark:hover:border-zinc-600 flex items-center justify-between text-[11px] font-medium text-zinc-700 dark:text-zinc-300 transition-colors cursor-pointer"
+                  >
+                    <span>
+                      세부 수치 조절
+                      {activeTonePresetId === 'custom' ? ' (사용자 지정)' : ''}
+                    </span>
+                    {wcDetailsOpen ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+
+                  {wcDetailsOpen && (
+                    <div className="mt-2 p-2.5 rounded-lg bg-zinc-50 dark:bg-[#141416] border border-zinc-200 dark:border-zinc-800 space-y-2">
+                      <div className="space-y-2">
+                        <div>
+                          <div className="flex justify-between text-[11px] mb-0.5">
+                            <span className="text-zinc-600 dark:text-zinc-300">
+                              블랙 리프트
+                            </span>
+                            <span className="font-mono-tabular">
+                              {toneCurve.blackLift.toFixed(2)}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={0.25}
+                            step={0.01}
+                            value={toneCurve.blackLift}
+                            {...dragProps}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              onAnalysisChange({
+                                ...analysis,
+                                watercolor: {
+                                  ...analysis.watercolor,
+                                  toneCurve: {
+                                    ...toneCurve,
+                                    enabled: true,
+                                    blackLift: v,
+                                  },
+                                },
+                              });
+                            }}
+                            className="w-full studio-slider"
+                          />
+                        </div>
+                        <div>
+                          <div className="flex justify-between text-[11px] mb-0.5">
+                            <span className="text-zinc-600 dark:text-zinc-300">
+                              투명도 감마
+                            </span>
+                            <span className="font-mono-tabular">
+                              {toneCurve.gamma.toFixed(2)}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={1.0}
+                            max={1.6}
+                            step={0.02}
+                            value={toneCurve.gamma}
+                            {...dragProps}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              onAnalysisChange({
+                                ...analysis,
+                                watercolor: {
+                                  ...analysis.watercolor,
+                                  toneCurve: {
+                                    ...toneCurve,
+                                    enabled: true,
+                                    gamma: v,
+                                  },
+                                },
+                              });
+                            }}
+                            className="w-full studio-slider"
+                          />
+                        </div>
+                        <div>
+                          <div className="flex justify-between text-[11px] mb-0.5">
+                            <span className="text-zinc-600 dark:text-zinc-300">
+                              여백 클리핑
+                            </span>
+                            <span className="font-mono-tabular">
+                              {toneCurve.whiteClip.toFixed(2)}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.8}
+                            max={1.0}
+                            step={0.01}
+                            value={toneCurve.whiteClip}
+                            {...dragProps}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              onAnalysisChange({
+                                ...analysis,
+                                watercolor: {
+                                  ...analysis.watercolor,
+                                  toneCurve: {
+                                    ...toneCurve,
+                                    enabled: true,
+                                    whiteClip: v,
+                                  },
+                                },
+                              });
+                            }}
+                            className="w-full studio-slider"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Limited Palette Simulation (Phase 4) */}
           <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
@@ -927,6 +1229,144 @@ export const ToolPanels: React.FC<ToolPanelsProps> = ({
                 );
               })}
             </div>
+
+            {/* Random 3-Color Challenge Card */}
+            {(() => {
+              const challenge = analysis.randomChallenge;
+              const isChallengeActive = analysis.limitedPalette === 'random3';
+              const includeBlack = challenge?.includeLinerBlack ?? true;
+
+              const handleRollChallenge = () => {
+                const next = drawRandomThreeColorChallenge(includeBlack, challenge);
+                onAnalysisChange({
+                  ...analysis,
+                  limitedPalette: 'random3',
+                  grayscale: false,
+                  randomChallenge: next,
+                });
+              };
+
+              const handleToggleChallenge = () => {
+                if (!challenge) {
+                  handleRollChallenge();
+                  return;
+                }
+                onAnalysisChange({
+                  ...analysis,
+                  limitedPalette: 'random3',
+                  grayscale: false,
+                });
+              };
+
+              const handleToggleLinerBlack = () => {
+                const nextInclude = !includeBlack;
+                const nextChallenge = challenge
+                  ? { ...challenge, includeLinerBlack: nextInclude }
+                  : drawRandomThreeColorChallenge(nextInclude);
+                onAnalysisChange({
+                  ...analysis,
+                  limitedPalette: challenge ? analysis.limitedPalette : 'random3',
+                  grayscale: challenge ? analysis.grayscale : false,
+                  randomChallenge: nextChallenge,
+                });
+              };
+
+              return (
+                <div
+                  className={`p-2.5 rounded-xl border transition-colors space-y-2 ${
+                    isChallengeActive
+                      ? 'bg-zinc-900 text-zinc-50 border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950 dark:border-zinc-100'
+                      : 'bg-zinc-50 dark:bg-[#141416] border-zinc-200 dark:border-zinc-800'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={handleToggleChallenge}
+                      className="min-w-0 text-left flex-1 cursor-pointer"
+                    >
+                      <div className="text-xs font-semibold truncate">
+                        {challenge ? `랜덤 3색 · ${challenge.label}` : '랜덤 3색 챌린지'}
+                      </div>
+                      <div className="text-[10px] opacity-70 truncate">
+                        난색·황색·한색 균형 조합 + 화이트 페이퍼
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRollChallenge}
+                      className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1 shrink-0 border transition-colors cursor-pointer ${
+                        isChallengeActive
+                          ? 'bg-white/15 border-white/25 hover:bg-white/25 dark:bg-black/10 dark:border-black/20 dark:hover:bg-black/15'
+                          : 'bg-white dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 hover:border-zinc-400'
+                      }`}
+                    >
+                      <Shuffle className="w-3.5 h-3.5" />
+                      <span>{challenge ? '다시 뽑기' : '뽑기'}</span>
+                    </button>
+                  </div>
+
+                  {challenge && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {challenge.pigments.map((pig) => (
+                        <div
+                          key={pig.hex}
+                          className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] border ${
+                            isChallengeActive
+                              ? 'bg-white/10 border-white/15 dark:bg-black/8 dark:border-black/15'
+                              : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800'
+                          }`}
+                        >
+                          <span
+                            className="w-3 h-3 rounded-xs border border-black/20 dark:border-white/25 shrink-0"
+                            style={{ backgroundColor: pig.hex }}
+                          />
+                          <span className="truncate">{pig.name}</span>
+                        </div>
+                      ))}
+                      <div
+                        className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] border opacity-80 ${
+                          isChallengeActive
+                            ? 'bg-white/10 border-white/15 dark:bg-black/8 dark:border-black/15'
+                            : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800'
+                        }`}
+                      >
+                        <span
+                          className="w-3 h-3 rounded-xs border border-black/20 shrink-0"
+                          style={{ backgroundColor: PAPER_WHITE_PIGMENT.hex }}
+                        />
+                        <span>종이 여백</span>
+                      </div>
+                      {includeBlack && (
+                        <div
+                          className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] border ${
+                            isChallengeActive
+                              ? 'bg-white/10 border-white/15 dark:bg-black/8 dark:border-black/15'
+                              : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800'
+                          }`}
+                        >
+                          <span
+                            className="w-3 h-3 rounded-xs border border-white/25 shrink-0"
+                            style={{ backgroundColor: LINER_BLACK_PIGMENT.hex }}
+                          />
+                          <span>라이너 블랙</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <label className="flex items-center justify-between gap-2 pt-1 border-t border-current/10 cursor-pointer">
+                    <span className="text-[11px] opacity-85">피그먼트 라이너 블랙 포함</span>
+                    <input
+                      type="checkbox"
+                      checked={includeBlack}
+                      onChange={handleToggleLinerBlack}
+                      className="w-4 h-4 accent-zinc-700 dark:accent-zinc-300 cursor-pointer"
+                    />
+                  </label>
+                </div>
+              );
+            })()}
           </div>
         </div>
 

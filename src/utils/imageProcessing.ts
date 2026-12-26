@@ -1,5 +1,16 @@
-import { LIMITED_PALETTES } from '../constants/presets';
-import { AnalysisSettings, LimitedPaletteId, PickedColor, PosterizeLevel } from '../types';
+import {
+  LIMITED_PALETTES,
+  LINER_BLACK_PIGMENT,
+  PAPER_WHITE_PIGMENT,
+} from '../constants/presets';
+import {
+  AnalysisSettings,
+  LimitedPaletteId,
+  PalettePigment,
+  PickedColor,
+  PosterizeLevel,
+  RandomChallengePalette,
+} from '../types';
 
 export interface DownsampledImage {
   canvas: HTMLCanvasElement;
@@ -10,6 +21,7 @@ export interface DownsampledImage {
 
 const MAX_EDGE = 2880;
 const MAX_FILTER_EDGE = 2048;
+export const MAX_PREVIEW_EDGE = 640;
 
 export async function loadAndDownsampleFromSrc(src: string): Promise<DownsampledImage> {
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -65,7 +77,7 @@ export async function loadAndDownsampleFile(file: File): Promise<DownsampledImag
  */
 function applyBoxBlur(data: Uint8ClampedArray, width: number, height: number, radius: number) {
   if (radius < 1) return;
-  const r = Math.min(28, Math.round(radius));
+  const r = Math.min(160, Math.round(radius));
   const temp = new Uint8ClampedArray(data.length);
   const windowSize = r * 2 + 1;
 
@@ -130,56 +142,198 @@ function applyBoxBlur(data: Uint8ClampedArray, width: number, height: number, ra
   }
 }
 
+const SRGB_TO_LINEAR = new Float32Array(256);
+for (let i = 0; i < 256; i++) {
+  const c = i / 255;
+  SRGB_TO_LINEAR[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+function linearToSrgbByte(c: number): number {
+  if (c <= 0) return 0;
+  if (c >= 1) return 255;
+  const s = c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+  return Math.max(0, Math.min(255, Math.round(s * 255)));
+}
+
+function reflectanceToKS(r: number): number {
+  const clamped = Math.max(0.002, Math.min(0.999, r));
+  return ((1 - clamped) * (1 - clamped)) / (2 * clamped);
+}
+
+function ksToReflectance(ks: number): number {
+  const k = Math.max(0, ks);
+  return 1 + k - Math.sqrt(k * k + 2 * k);
+}
+
 /**
- * Build realistic pigment mixture anchors for a limited painting palette so gradients stay smooth
- * while out-of-gamut hues compress into authentic mixable colors.
+ * Mixes two sRGB pigment colors using Kubelka-Munk K/S absorption-to-scattering ratios
+ * so subtractive mixtures (e.g. Yellow + Blue -> Olive/Sap Green) stay realistic.
  */
-function buildPaletteMixAnchors(paletteId: LimitedPaletteId): [number, number, number][] {
+function mixPigmentsKM(
+  a: [number, number, number],
+  b: [number, number, number],
+  t: number,
+): [number, number, number] {
+  const wA = 1 - t;
+  const wB = t;
+  const rKS = wA * reflectanceToKS(SRGB_TO_LINEAR[a[0]]) + wB * reflectanceToKS(SRGB_TO_LINEAR[b[0]]);
+  const gKS = wA * reflectanceToKS(SRGB_TO_LINEAR[a[1]]) + wB * reflectanceToKS(SRGB_TO_LINEAR[b[1]]);
+  const bKS = wA * reflectanceToKS(SRGB_TO_LINEAR[a[2]]) + wB * reflectanceToKS(SRGB_TO_LINEAR[b[2]]);
+  return [
+    linearToSrgbByte(ksToReflectance(rKS)),
+    linearToSrgbByte(ksToReflectance(gKS)),
+    linearToSrgbByte(ksToReflectance(bKS)),
+  ];
+}
+
+const paletteAnchorCache = new Map<string, [number, number, number][]>();
+
+function getPaletteBasePigments(
+  paletteId: LimitedPaletteId,
+  randomChallenge: RandomChallengePalette | null,
+): { key: string; pigments: PalettePigment[] } | null {
+  if (paletteId === 'none') return null;
+  if (paletteId === 'random3') {
+    if (!randomChallenge || randomChallenge.pigments.length === 0) return null;
+    const base: PalettePigment[] = [PAPER_WHITE_PIGMENT, ...randomChallenge.pigments];
+    if (randomChallenge.includeLinerBlack) {
+      base.push(LINER_BLACK_PIGMENT);
+    }
+    const key = `random3:${base.map((p) => p.hex).join(',')}`;
+    return { key, pigments: base };
+  }
   const def = LIMITED_PALETTES.find((p) => p.id === paletteId);
-  if (!def || def.pigments.length === 0) return [];
-  const base = def.pigments.map((p) => p.rgb);
+  if (!def || def.pigments.length === 0) return null;
+  return { key: def.id, pigments: def.pigments };
+}
+
+/**
+ * Build realistic Kubelka-Munk pigment mixture anchors for a limited painting palette so
+ * subtractive mixes (greens, oranges, purples, neutral darks) remain authentic.
+ */
+function buildPaletteMixAnchors(
+  paletteId: LimitedPaletteId,
+  randomChallenge: RandomChallengePalette | null,
+): [number, number, number][] {
+  const resolved = getPaletteBasePigments(paletteId, randomChallenge);
+  if (!resolved) return [];
+
+  const cached = paletteAnchorCache.get(resolved.key);
+  if (cached) return cached;
+
+  const base = resolved.pigments.map((p) => p.rgb);
   const anchors: [number, number, number][] = [...base];
 
+  // Pairwise subtractive K/S pigment mixes
   for (let i = 0; i < base.length; i++) {
     for (let j = i + 1; j < base.length; j++) {
       const a = base[i];
       const b = base[j];
-      anchors.push([
-        Math.round((a[0] + b[0]) * 0.5),
-        Math.round((a[1] + b[1]) * 0.5),
-        Math.round((a[2] + b[2]) * 0.5),
-      ]);
-      anchors.push([
-        Math.round(a[0] * 0.72 + b[0] * 0.28),
-        Math.round(a[1] * 0.72 + b[1] * 0.28),
-        Math.round(a[2] * 0.72 + b[2] * 0.28),
-      ]);
-      anchors.push([
-        Math.round(a[0] * 0.28 + b[0] * 0.72),
-        Math.round(a[1] * 0.28 + b[1] * 0.72),
-        Math.round(a[2] * 0.28 + b[2] * 0.72),
-      ]);
+      anchors.push(mixPigmentsKM(a, b, 0.25));
+      anchors.push(mixPigmentsKM(a, b, 0.5));
+      anchors.push(mixPigmentsKM(a, b, 0.75));
     }
   }
+
+  // Also add paper-white tints of secondary pairs when there's no dedicated white mix
+  // (helps 3-color watercolor challenges reach bright green/violet/orange washes smoothly)
+  const white = base[0];
+  const isFirstLight =
+    white && (0.299 * white[0] + 0.587 * white[1] + 0.114 * white[2]) > 210;
+  if (isFirstLight && base.length >= 4) {
+    const chromas = base.slice(1).filter((c) => {
+      const max = Math.max(c[0], c[1], c[2]);
+      const min = Math.min(c[0], c[1], c[2]);
+      return max - min > 30;
+    });
+    for (let i = 0; i < chromas.length; i++) {
+      for (let j = i + 1; j < chromas.length; j++) {
+        const sec = mixPigmentsKM(chromas[i], chromas[j], 0.5);
+        anchors.push(mixPigmentsKM(white, sec, 0.5));
+      }
+    }
+  }
+
+  if (paletteAnchorCache.size > 12) {
+    const oldestKey = paletteAnchorCache.keys().next().value;
+    if (oldestKey) paletteAnchorCache.delete(oldestKey);
+  }
+  paletteAnchorCache.set(resolved.key, anchors);
   return anchors;
+}
+
+/**
+ * Builds a 256-entry RGB tone curve LUT for watercolor transparency:
+ * 1) Black Point Lift  2) Transparency Gamma Boost  3) Highlight Paper Clipping
+ */
+function buildWatercolorToneLUT(
+  blackLift: number,
+  gamma: number,
+  whiteClip: number,
+): Uint8ClampedArray {
+  const lut = new Uint8ClampedArray(256);
+  const lift = Math.max(0, Math.min(0.4, blackLift));
+  const invGamma = 1 / Math.max(0.5, gamma);
+  const clip = Math.max(0.1, Math.min(1, whiteClip));
+
+  for (let i = 0; i < 256; i++) {
+    const iIn = i / 255;
+    const iLift = lift + iIn * (1 - lift);
+    const iGamma = Math.pow(iLift, invGamma);
+    const iOut = Math.min(1, iGamma / clip);
+    lut[i] = Math.round(iOut * 255);
+  }
+  return lut;
 }
 
 export function computeFilteredCanvas(
   sourceCanvas: HTMLCanvasElement,
   analysis: Pick<
     AnalysisSettings,
-    'grayscale' | 'posterizeLevels' | 'thresholdBias' | 'blurRadius' | 'limitedPalette'
+    | 'grayscale'
+    | 'posterizeLevels'
+    | 'thresholdBias'
+    | 'blurRadius'
+    | 'limitedPalette'
+    | 'randomChallenge'
+    | 'watercolor'
   >,
+  maxEdge: number = MAX_FILTER_EDGE,
 ): HTMLCanvasElement {
-  const { grayscale, posterizeLevels, thresholdBias, blurRadius, limitedPalette } = analysis;
+  const {
+    grayscale,
+    posterizeLevels,
+    thresholdBias,
+    blurRadius,
+    limitedPalette,
+    randomChallenge,
+    watercolor,
+  } = analysis;
+  const { toneCurve } = watercolor;
+
+  const toneActive =
+    toneCurve.enabled &&
+    (toneCurve.blackLift > 0.001 ||
+      Math.abs(toneCurve.gamma - 1) > 0.001 ||
+      toneCurve.whiteClip < 0.999);
+  const paletteActive =
+    !grayscale &&
+    limitedPalette !== 'none' &&
+    (limitedPalette !== 'random3' || Boolean(randomChallenge));
 
   // Return original high-res canvas directly when no filters are active (sharpest + zero extra memory)
-  if (!grayscale && posterizeLevels === 0 && blurRadius <= 0 && limitedPalette === 'none') {
+  if (
+    !grayscale &&
+    posterizeLevels === 0 &&
+    blurRadius <= 0 &&
+    !paletteActive &&
+    !toneActive
+  ) {
     return sourceCanvas;
   }
 
   const longest = Math.max(sourceCanvas.width, sourceCanvas.height);
-  const filterRatio = longest > MAX_FILTER_EDGE ? MAX_FILTER_EDGE / longest : 1;
+  const filterRatio = longest > maxEdge ? maxEdge / longest : 1;
   const w = Math.max(1, Math.round(sourceCanvas.width * filterRatio));
   const h = Math.max(1, Math.round(sourceCanvas.height * filterRatio));
 
@@ -196,18 +350,33 @@ export function computeFilteredCanvas(
   const imgData = outCtx.getImageData(0, 0, w, h);
   const data = imgData.data;
 
+  // 1) Squint Blur (scales consistently across preview and full-res edge lengths)
   if (blurRadius > 0) {
     const scaleFactor = Math.max(w, h) / 1000;
-    const scaledR = Math.max(1, Math.round(blurRadius * scaleFactor));
+    const scaledR = Math.max(1, Math.round(blurRadius * 1.25 * scaleFactor));
     applyBoxBlur(data, w, h, scaledR);
     if (scaledR > 2) {
       applyBoxBlur(data, w, h, Math.max(1, Math.round(scaledR * 0.7)));
     }
   }
 
-  // Limited Palette Simulation (applied before grayscale/posterize if combined)
-  if (limitedPalette !== 'none' && !grayscale) {
-    const anchors = buildPaletteMixAnchors(limitedPalette);
+  // 2) Watercolor Tone Curve (per RGB channel via 256-entry LUT)
+  if (toneActive) {
+    const lut = buildWatercolorToneLUT(
+      toneCurve.blackLift,
+      toneCurve.gamma,
+      toneCurve.whiteClip,
+    );
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = lut[data[i]];
+      data[i + 1] = lut[data[i + 1]];
+      data[i + 2] = lut[data[i + 2]];
+    }
+  }
+
+  // 3) Limited Palette Simulation (Kubelka-Munk anchors + smooth top-3 weighted blend)
+  if (paletteActive) {
+    const anchors = buildPaletteMixAnchors(limitedPalette, randomChallenge);
     if (anchors.length > 0) {
       const aLen = anchors.length;
       for (let i = 0; i < data.length; i += 4) {
@@ -215,39 +384,51 @@ export function computeFilteredCanvas(
         const g = data[i + 1];
         const b = data[i + 2];
 
-        let bestIdx = 0;
-        let secondIdx = 0;
-        let bestDist = 1e12;
-        let secondDist = 1e12;
+        let idx1 = 0;
+        let idx2 = 0;
+        let idx3 = 0;
+        let d1 = 1e12;
+        let d2 = 1e12;
+        let d3 = 1e12;
 
         for (let k = 0; k < aLen; k++) {
-          const ar = anchors[k][0];
-          const ag = anchors[k][1];
-          const ab = anchors[k][2];
-          const dr = r - ar;
-          const dg = g - ag;
-          const db = b - ab;
-          const dist = 0.3 * dr * dr + 0.59 * dg * dg + 0.11 * db * db;
-          if (dist < bestDist) {
-            secondDist = bestDist;
-            secondIdx = bestIdx;
-            bestDist = dist;
-            bestIdx = k;
-          } else if (dist < secondDist) {
-            secondDist = dist;
-            secondIdx = k;
+          const anchor = anchors[k];
+          const dr = r - anchor[0];
+          const dg = g - anchor[1];
+          const db = b - anchor[2];
+          // Redmean-weighted perceptual distance approximation (fast, much better than flat sRGB)
+          const rMean = (r + anchor[0]) * 0.5;
+          const dist =
+            (2 + rMean / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rMean) / 256) * db * db;
+          if (dist < d1) {
+            d3 = d2;
+            idx3 = idx2;
+            d2 = d1;
+            idx2 = idx1;
+            d1 = dist;
+            idx1 = k;
+          } else if (dist < d2) {
+            d3 = d2;
+            idx3 = idx2;
+            d2 = dist;
+            idx2 = k;
+          } else if (dist < d3) {
+            d3 = dist;
+            idx3 = k;
           }
         }
 
-        const w1 = 1 / (bestDist + 18);
-        const w2 = 1 / (secondDist + 18);
-        const wSum = w1 + w2;
-        const c1 = anchors[bestIdx];
-        const c2 = anchors[secondIdx];
+        const w1 = 1 / (d1 + 240);
+        const w2 = 1 / (d2 + 240);
+        const w3 = 1 / (d3 + 240);
+        const wSum = w1 + w2 + w3;
+        const c1 = anchors[idx1];
+        const c2 = anchors[idx2];
+        const c3 = anchors[idx3];
 
-        data[i] = Math.round((c1[0] * w1 + c2[0] * w2) / wSum);
-        data[i + 1] = Math.round((c1[1] * w1 + c2[1] * w2) / wSum);
-        data[i + 2] = Math.round((c1[2] * w1 + c2[2] * w2) / wSum);
+        data[i] = Math.round((c1[0] * w1 + c2[0] * w2 + c3[0] * w3) / wSum);
+        data[i + 1] = Math.round((c1[1] * w1 + c2[1] * w2 + c3[1] * w3) / wSum);
+        data[i + 2] = Math.round((c1[2] * w1 + c2[2] * w2 + c3[2] * w3) / wSum);
       }
     }
   }

@@ -35,6 +35,16 @@ export const DEFAULT_PREFERENCES: PersistedPreferences = {
     blurRadius: 0,
     sampleSize: 3,
     limitedPalette: 'none',
+    randomChallenge: null,
+    watercolor: {
+      toneCurve: {
+        enabled: false,
+        presetId: 'clear',
+        blackLift: 0.1,
+        gamma: 1.25,
+        whiteClip: 0.93,
+      },
+    },
   },
   flip: {
     horizontal: false,
@@ -64,7 +74,17 @@ export function loadPreferences(): PersistedPreferences {
       ...parsed,
       paper: { ...DEFAULT_PREFERENCES.paper, ...(parsed.paper ?? {}) },
       grid: { ...DEFAULT_PREFERENCES.grid, ...(parsed.grid ?? {}) },
-      analysis: { ...DEFAULT_PREFERENCES.analysis, ...(parsed.analysis ?? {}) },
+      analysis: {
+        ...DEFAULT_PREFERENCES.analysis,
+        ...(parsed.analysis ?? {}),
+        randomChallenge: parsed.analysis?.randomChallenge ?? null,
+        watercolor: {
+          toneCurve: {
+            ...DEFAULT_PREFERENCES.analysis.watercolor.toneCurve,
+            ...(parsed.analysis?.watercolor?.toneCurve ?? {}),
+          },
+        },
+      },
       flip: { ...DEFAULT_PREFERENCES.flip, ...(parsed.flip ?? {}) },
       cropTransform: { ...DEFAULT_PREFERENCES.cropTransform, ...(parsed.cropTransform ?? {}) },
       viewTransform: { ...DEFAULT_PREFERENCES.viewTransform, ...(parsed.viewTransform ?? {}) },

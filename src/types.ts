@@ -21,7 +21,33 @@ export type PosterizeLevel = 0 | 2 | 3 | 5 | 7;
 
 export type SampleRadius = 1 | 3 | 5;
 
-export type LimitedPaletteId = 'none' | 'zorn' | 'primary' | 'urban' | 'sepia';
+export type LimitedPaletteId = 'none' | 'zorn' | 'primary' | 'urban' | 'sepia' | 'random3';
+
+export interface PalettePigment {
+  name: string;
+  hex: string;
+  rgb: [number, number, number];
+}
+
+export interface RandomChallengePalette {
+  label: string;
+  pigments: PalettePigment[];
+  includeLinerBlack: boolean;
+}
+
+export type WatercolorTonePresetId = 'none' | 'wash' | 'clear' | 'paper';
+
+export interface WatercolorToneSettings {
+  enabled: boolean;
+  presetId: WatercolorTonePresetId;
+  blackLift: number; // 0..0.25
+  gamma: number; // 1..1.6
+  whiteClip: number; // 0.8..1
+}
+
+export interface WatercolorSettings {
+  toneCurve: WatercolorToneSettings;
+}
 
 export type ToolTab = 'crop' | 'grid' | 'value' | 'lightbox';
 
@@ -56,6 +82,8 @@ export interface AnalysisSettings {
   eyedropperActive: boolean;
   sampleSize: SampleRadius;
   limitedPalette: LimitedPaletteId;
+  randomChallenge: RandomChallengePalette | null;
+  watercolor: WatercolorSettings;
 }
 
 export interface CropTransform {
@@ -100,7 +128,7 @@ export interface LimitedPaletteDefinition {
   id: LimitedPaletteId;
   name: string;
   subtitle: string;
-  pigments: { name: string; hex: string; rgb: [number, number, number] }[];
+  pigments: PalettePigment[];
 }
 
 export interface PersistedPreferences {
